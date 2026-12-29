@@ -3,47 +3,55 @@
 import React, { useEffect, useState } from "react";
 import {
   Check,
+  Cloud,
   DatabaseBackup,
   Download,
   FileSpreadsheet,
-  KeyRound,
   Loader2,
+  LogIn,
   LogOut,
   Monitor,
   Moon,
   Smartphone,
   Sun,
+  Upload,
   User,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { apiRequest, useFinance } from "@/components/FinanceProvider";
 import { exportTransactionsToCSV, exportTransactionsToExcel } from "@/lib/export";
-import type { ThemePreference } from "@/types/finance";
+import type { BackupPayload, ThemePreference } from "@/types/finance";
 
 export default function SettingsPage() {
   const {
     user,
+    accounts,
+    categories,
     transactions,
+    budgets,
+    savingsGoals,
+    savingsTransactions,
+    titlePresets,
+    debts,
+    debtPayments,
+    monthlyBills,
+    billPresets,
     accountMap,
     categoryMap,
     theme,
     setTheme,
     canInstallPwa,
     installPwa,
-    refresh,
     notify,
+    signInGoogle,
+    signingIn,
     logout,
+    restoreBackup,
   } = useFinance();
 
   const [fullName, setFullName] = useState(user?.full_name ?? "");
   const [savingProfile, setSavingProfile] = useState(false);
-
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [adminPasscodeForReset, setAdminPasscodeForReset] = useState("");
-  const [resetWithAdminMode, setResetWithAdminMode] = useState(false);
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmNewPassword, setConfirmNewPassword] = useState("");
-  const [savingPassword, setSavingPassword] = useState(false);
+  const [restoring, setRestoring] = useState(false);
 
   useEffect(() => {
     if (user?.full_name) setFullName(user.full_name);
@@ -59,7 +67,6 @@ export default function SettingsPage() {
         body: JSON.stringify({ full_name: fullName.trim() }),
       });
       notify("อัปเดตข้อมูลโปรไฟล์เรียบร้อยแล้ว");
-      await refresh(true);
     } catch (err) {
       notify(err instanceof Error ? err.message : "อัปเดตโปรไฟล์ไม่สำเร็จ", "error");
     } finally {
@@ -67,56 +74,52 @@ export default function SettingsPage() {
     }
   };
 
-  const handleChangePassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (savingPassword) return;
-    if (newPassword.length < 6) {
-      notify("รหัสผ่านใหม่ต้องมีอย่างน้อย 6 ตัวอักษร", "error");
-      return;
-    }
-    if (newPassword !== confirmNewPassword) {
-      notify("รหัสผ่านใหม่และยืนยันรหัสผ่านไม่ตรงกัน", "error");
-      return;
-    }
-    setSavingPassword(true);
-    try {
-      if (resetWithAdminMode) {
-        await apiRequest("/api/auth/forgot-password", {
-          method: "POST",
-          body: JSON.stringify({
-            email: user?.email ?? "",
-            admin_passcode: adminPasscodeForReset,
-            new_password: newPassword,
-          }),
-        });
-        setAdminPasscodeForReset("");
-        setNewPassword("");
-        setConfirmNewPassword("");
-        setResetWithAdminMode(false);
-        notify("รีเซ็ตรหัสผ่านเรียบร้อยแล้ว");
-      } else {
-        await apiRequest("/api/auth/change-password", {
-          method: "POST",
-          body: JSON.stringify({
-            current_password: currentPassword,
-            new_password: newPassword,
-          }),
-        });
-        setCurrentPassword("");
-        setNewPassword("");
-        setConfirmNewPassword("");
-        notify("เปลี่ยนรหัสผ่านเรียบร้อยแล้ว");
-      }
-    } catch (err) {
-      notify(err instanceof Error ? err.message : "ดำเนินการเปลี่ยนรหัสผ่านไม่สำเร็จ", "error");
-    } finally {
-      setSavingPassword(false);
-    }
+  const handleDownloadJsonBackup = () => {
+    const payload: BackupPayload = {
+      version: "2.0",
+      exported_at: new Date().toISOString(),
+      accounts,
+      categories,
+      transactions,
+      budgets,
+      savings_goals: savingsGoals,
+      savings_transactions: savingsTransactions,
+      title_presets: titlePresets,
+      debts,
+      debt_payments: debtPayments,
+      monthly_bills: monthlyBills,
+      bill_presets: billPresets,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `moneyflow-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    notify("ดาวน์โหลดไฟล์สำรองข้อมูล (JSON) เรียบร้อยแล้ว");
   };
 
-  const handleDownloadJsonBackup = () => {
-    window.location.href = "/api/backup";
-    notify("กำลังดาวน์โหลดไฟล์สำรองข้อมูล (JSON)");
+  const handleRestoreJsonBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || restoring) return;
+    setRestoring(true);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as BackupPayload;
+      if (!Array.isArray(parsed.accounts) || !Array.isArray(parsed.transactions)) {
+        throw new Error("รูปแบบไฟล์สำรอง JSON ไม่ถูกต้อง");
+      }
+      const count = await restoreBackup(parsed);
+      notify(`นำเข้าข้อมูล ${count} รายการขึ้นคลาวด์เรียบร้อยแล้ว และซิงก์ไปทุกเครื่องทันที!`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "นำเข้าไฟล์สำรองไม่สำเร็จ", "error");
+    } finally {
+      setRestoring(false);
+      e.target.value = "";
+    }
   };
 
   const handleExportAllExcel = () => {
@@ -149,178 +152,106 @@ export default function SettingsPage() {
   return (
     <AppShell
       title="ตั้งค่า"
-      subtitle="จัดการโปรไฟล์ รหัสผ่าน ธีมสี การสำรองข้อมูล และการติดตั้งแอปบนมือถือ"
+      subtitle="จัดการโปรไฟล์ การซิงก์คลาวด์ ธีมสี การสำรองข้อมูล และการติดตั้งแอปบนมือถือ"
     >
       <div className="max-w-2xl space-y-5">
-        {/* Profile Settings */}
-        <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6">
-          <div className="flex items-center gap-2.5 mb-4">
-            <User className="w-5 h-5 text-blue-600" />
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              ข้อมูลบัญชีผู้ใช้
-            </h2>
+        {/* Cloud Sync Account Status */}
+        <section className="rounded-3xl bg-white dark:bg-slate-900 border border-emerald-200/80 dark:border-emerald-900/60 p-5 sm:p-6">
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                <Cloud className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                  ซิงก์ข้อมูลคลาวด์ข้ามอุปกรณ์ (Real-Time)
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+                  {user
+                    ? `กำลังซิงก์บัญชี ${user.email} อัตโนมัติ — เปิดเว็บนี้บนเครื่องอื่นแล้วเข้าสู่ระบบด้วยบัญชี Google เดียวกัน ข้อมูลจะเหมือนกันทันที`
+                    : "เข้าสู่ระบบด้วยบัญชี Google เพื่อเก็บข้อมูลบนคลาวด์และซิงก์ข้ามทุกเครื่องแบบเรียลไทม์"}
+                </p>
+              </div>
+            </div>
+            {!user && (
+              <button
+                type="button"
+                disabled={signingIn}
+                onClick={() => signInGoogle()}
+                className="inline-flex items-center gap-1.5 px-4 min-h-[42px] rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold shrink-0"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>เข้าสู่ระบบ</span>
+              </button>
+            )}
           </div>
-
-          <form onSubmit={handleSaveProfile} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
-                ชื่อ-นามสกุล
-              </label>
-              <input
-                type="text"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                maxLength={80}
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
-                required
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
-                  อีเมล
-                </label>
-                <input
-                  type="text"
-                  value={user?.email ?? ""}
-                  disabled
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800/40 text-sm text-slate-500"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
-                  สกุลเงินหลัก
-                </label>
-                <input
-                  type="text"
-                  value="บาทไทย — THB (฿)"
-                  disabled
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800/40 text-sm text-slate-500"
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={savingProfile}
-              className="px-5 min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-2"
-            >
-              {savingProfile ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Check className="w-4 h-4" />
-              )}
-              <span>บันทึกข้อมูล</span>
-            </button>
-          </form>
         </section>
 
-        {/* Change / Reset Own Password */}
-        <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-            <div className="flex items-center gap-2.5">
-              <KeyRound className="w-5 h-5 text-emerald-600" />
+        {/* Profile Settings */}
+        {user && (
+          <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6">
+            <div className="flex items-center gap-2.5 mb-4">
+              <User className="w-5 h-5 text-blue-600" />
               <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                เปลี่ยนรหัสผ่าน / รีเซ็ตรหัสผ่าน
+                ข้อมูลบัญชีผู้ใช้
               </h2>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setResetWithAdminMode((v) => !v);
-                setCurrentPassword("");
-                setAdminPasscodeForReset("");
-                setNewPassword("");
-                setConfirmNewPassword("");
-              }}
-              className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
-            >
-              {resetWithAdminMode ? "เปลี่ยนด้วยรหัสผ่านเดิม" : "ลืมรหัสผ่านเดิม? รีเซ็ตด้วยรหัสแอดมิน"}
-            </button>
-          </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
-            {resetWithAdminMode
-              ? "ยืนยันด้วยรหัสแอดมินเพื่อตั้งรหัสผ่านใหม่ให้บัญชีนี้ทันทีโดยไม่ต้องใช้รหัสผ่านเดิม"
-              : "เปลี่ยนรหัสผ่านเข้าสู่ระบบของบัญชีนี้ได้ทุกเวลา"}
-          </p>
 
-          <form onSubmit={handleChangePassword} className="space-y-3.5">
-            {resetWithAdminMode ? (
+            <form onSubmit={handleSaveProfile} className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
-                  รหัสแอดมิน (Admin Passcode) *
+                  ชื่อที่แสดง
                 </label>
                 <input
-                  type="password"
-                  required
-                  value={adminPasscodeForReset}
-                  onChange={(e) => setAdminPasscodeForReset(e.target.value)}
-                  placeholder="กรอกรหัสแอดมินเพื่อยืนยันการรีเซ็ต"
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-slate-50 dark:bg-slate-800 text-sm"
-                />
-              </div>
-            ) : (
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
-                  รหัสผ่านปัจจุบัน *
-                </label>
-                <input
-                  type="password"
-                  required
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                  placeholder="กรอกรหัสผ่านเดิม"
+                  type="text"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  maxLength={80}
                   className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
+                  required
                 />
               </div>
-            )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
-                  รหัสผ่านใหม่ *
-                </label>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="อย่างน้อย 6 ตัวอักษร"
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                    บัญชี Google (อีเมล)
+                  </label>
+                  <input
+                    type="text"
+                    value={user.email}
+                    disabled
+                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800/40 text-sm text-slate-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                    สกุลเงินหลัก
+                  </label>
+                  <input
+                    type="text"
+                    value="บาทไทย — THB (฿)"
+                    disabled
+                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800/40 text-sm text-slate-500"
+                  />
+                </div>
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
-                  ยืนยันรหัสผ่านใหม่ *
-                </label>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={confirmNewPassword}
-                  onChange={(e) => setConfirmNewPassword(e.target.value)}
-                  placeholder="กรอกรหัสผ่านใหม่อีกครั้ง"
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
-                />
-              </div>
-            </div>
 
-            <button
-              type="submit"
-              disabled={savingPassword}
-              className="px-5 min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-2"
-            >
-              {savingPassword ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <KeyRound className="w-4 h-4" />
-              )}
-              <span>{resetWithAdminMode ? "รีเซ็ตรหัสผ่านใหม่" : "บันทึกรหัสผ่านใหม่"}</span>
-            </button>
-          </form>
-        </section>
+              <button
+                type="submit"
+                disabled={savingProfile}
+                className="px-5 min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-2"
+              >
+                {savingProfile ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Check className="w-4 h-4" />
+                )}
+                <span>บันทึกข้อมูล</span>
+              </button>
+            </form>
+          </section>
+        )}
 
         {/* Theme / Dark Mode */}
         <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6">
@@ -359,16 +290,16 @@ export default function SettingsPage() {
           </div>
         </section>
 
-        {/* Backup & Export */}
+        {/* Backup, Restore & Export */}
         <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 space-y-4">
           <div className="flex items-center gap-2.5">
             <DatabaseBackup className="w-5 h-5 text-emerald-600" />
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                สำรองและส่งออกข้อมูล
+                สำรอง นำเข้า และส่งออกข้อมูล
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                ดาวน์โหลดข้อมูลการเงินทั้งหมดเก็บไว้เป็นไฟล์สำรองส่วนตัวได้ทุกเวลา
+                สำรองข้อมูลเป็นไฟล์ หรือนำเข้าไฟล์ JSON จากเวอร์ชันเก่าเพื่อซิงก์ขึ้นคลาวด์ทันที
               </p>
             </div>
           </div>
@@ -398,6 +329,26 @@ export default function SettingsPage() {
               <Download className="w-4 h-4" />
               <span>ส่งออก CSV</span>
             </button>
+          </div>
+
+          <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300 mb-2">
+              <Upload className="w-4 h-4 text-blue-600" />
+              <span>นำเข้า / กู้คืนข้อมูลจากไฟล์สำรอง JSON (ซิงก์ขึ้นคลาวด์ทุกเครื่อง)</span>
+            </label>
+            <input
+              type="file"
+              accept="application/json,.json"
+              disabled={restoring}
+              onChange={handleRestoreJsonBackup}
+              className="block w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 dark:file:bg-blue-500/15 dark:file:text-blue-300"
+            />
+            {restoring && (
+              <p className="text-xs text-blue-600 mt-2 flex items-center gap-1.5">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>กำลังอัปโหลดข้อมูลขึ้นคลาวด์...</span>
+              </p>
+            )}
           </div>
         </section>
 
@@ -429,22 +380,24 @@ export default function SettingsPage() {
         </section>
 
         {/* Logout */}
-        <section className="rounded-3xl bg-white dark:bg-slate-900 border border-rose-200/80 dark:border-rose-900/60 p-5 flex items-center justify-between gap-4">
-          <div>
-            <h2 className="text-sm font-bold text-slate-900 dark:text-white">ออกจากระบบ</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              จบการใช้งานบนอุปกรณ์นี้ ข้อมูลของคุณจะยังคงปลอดภัยอยู่ในฐานข้อมูล
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={logout}
-            className="inline-flex items-center gap-1.5 px-4 min-h-[44px] rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shrink-0"
-          >
-            <LogOut className="w-4 h-4" />
-            <span>ออกจากระบบ</span>
-          </button>
-        </section>
+        {user && (
+          <section className="rounded-3xl bg-white dark:bg-slate-900 border border-rose-200/80 dark:border-rose-900/60 p-5 flex items-center justify-between gap-4">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white">ออกจากระบบ</h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                จบการใช้งานบนอุปกรณ์นี้ ข้อมูลของคุณจะยังคงปลอดภัยอยู่บนคลาวด์
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={logout}
+              className="inline-flex items-center gap-1.5 px-4 min-h-[44px] rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shrink-0"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>ออกจากระบบ</span>
+            </button>
+          </section>
+        )}
       </div>
     </AppShell>
   );

@@ -7,8 +7,11 @@ import {
   ArrowLeftRight,
   BarChart3,
   CalendarClock,
+  Cloud,
+  ExternalLink,
   Grid2X2,
   LayoutDashboard,
+  LogIn,
   LogOut,
   Menu,
   Moon,
@@ -51,7 +54,19 @@ export function AppShell({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
-  const { user, loading, error, refresh, resolvedDark, setTheme, logout } = useFinance();
+  const {
+    user,
+    loading,
+    error,
+    refresh,
+    resolvedDark,
+    setTheme,
+    signInGoogle,
+    signingIn,
+    signInNeedsBrowser,
+    standaloneSignInUrl,
+    logout,
+  } = useFinance();
   const [menuOpen, setMenuOpen] = useState(false);
 
   const toggleDark = () => {
@@ -60,7 +75,7 @@ export function AppShell({
 
   return (
     <div className="min-h-dvh flex flex-col lg:flex-row bg-slate-50 dark:bg-slate-950">
-      {/* Desktop Sidebar (All 9 Menus) */}
+      {/* Desktop Sidebar */}
       <aside className="no-print hidden lg:flex lg:flex-col lg:w-68 lg:fixed lg:inset-y-0 border-r border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 z-30">
         <div className="flex items-center gap-3 px-6 h-16 border-b border-slate-100 dark:border-slate-800">
           <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600 to-emerald-500 flex items-center justify-center text-white shadow-sm">
@@ -71,7 +86,7 @@ export function AppShell({
               MoneyFlow
             </p>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              จัดการการเงินส่วนตัว
+              ซิงก์คลาวด์ทุกอุปกรณ์
             </p>
           </div>
         </div>
@@ -104,10 +119,10 @@ export function AppShell({
           <div className="flex items-center justify-between px-2">
             <div className="min-w-0">
               <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                {user?.full_name || "ผู้ใช้งาน"}
+                {user ? user.full_name : "ยังไม่ได้เข้าสู่ระบบ"}
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                {user?.email || ""}
+                {user ? user.email : "เข้าสู่ระบบเพื่อซิงก์ทุกเครื่อง"}
               </p>
             </div>
             <button
@@ -119,14 +134,26 @@ export function AppShell({
               {resolvedDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
           </div>
-          <button
-            type="button"
-            onClick={logout}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-medium text-rose-600 dark:text-rose-400 bg-rose-50 hover:bg-rose-100 dark:bg-rose-500/10 dark:hover:bg-rose-500/20 transition-colors"
-          >
-            <LogOut className="w-4 h-4" />
-            ออกจากระบบ
-          </button>
+          {user ? (
+            <button
+              type="button"
+              onClick={logout}
+              className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-medium text-rose-600 dark:text-rose-400 bg-rose-50 hover:bg-rose-100 dark:bg-rose-500/10 dark:hover:bg-rose-500/20 transition-colors"
+            >
+              <LogOut className="w-4 h-4" />
+              ออกจากระบบ
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={signingIn}
+              onClick={() => signInGoogle()}
+              className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold text-white bg-gradient-to-r from-blue-600 to-emerald-600 hover:from-blue-700 hover:to-emerald-700 disabled:opacity-60 shadow-sm transition-all"
+            >
+              <LogIn className="w-4 h-4" />
+              {signingIn ? "กำลังเข้าสู่ระบบ..." : "เข้าสู่ระบบด้วย Google"}
+            </button>
+          )}
         </div>
       </aside>
 
@@ -155,6 +182,12 @@ export function AppShell({
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              {user && (
+                <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800">
+                  <Cloud className="w-3.5 h-3.5" />
+                  <span>ซิงก์เรียลไทม์</span>
+                </span>
+              )}
               {headerAction}
               <button
                 type="button"
@@ -178,6 +211,44 @@ export function AppShell({
 
         {/* Page Body */}
         <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-5 pb-28 lg:pb-10">
+          {!loading && !user && (
+            <div className="no-print mb-5 rounded-3xl bg-gradient-to-r from-blue-600 to-emerald-600 p-4 sm:p-5 text-white shadow-lg shadow-blue-600/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
+                  <Cloud className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-sm font-bold">เข้าสู่ระบบด้วย Google เพื่อซิงก์ข้อมูลทุกเครื่อง</p>
+                  <p className="text-xs text-blue-50 mt-0.5 leading-relaxed">
+                    ล็อกอินบัญชี Google เดียวกันบนมือถือและคอมพิวเตอร์ ข้อมูลรายรับ–รายจ่าย บัญชี หนี้สิน และรายการต้องจ่ายจะตรงกันอัตโนมัติแบบเรียลไทม์
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={signingIn}
+                  onClick={() => signInGoogle()}
+                  className="px-4 min-h-[42px] rounded-xl bg-white text-blue-700 hover:bg-blue-50 disabled:opacity-60 text-xs font-bold shadow-sm inline-flex items-center gap-1.5"
+                >
+                  <LogIn className="w-4 h-4" />
+                  <span>{signingIn ? "กำลังเข้าสู่ระบบ..." : "เข้าสู่ระบบด้วย Google"}</span>
+                </button>
+                {signInNeedsBrowser && (
+                  <a
+                    href={standaloneSignInUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-3.5 min-h-[42px] rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Open in Browser to Sign In</span>
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
+
           {error && (
             <div
               role="alert"

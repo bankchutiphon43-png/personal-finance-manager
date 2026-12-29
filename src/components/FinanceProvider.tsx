@@ -6,11 +6,26 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { onAuthStateChanged } from "firebase/auth";
+import {
+  auth,
+  getStandaloneSignInUrl,
+  isEmbeddedPreview,
+  signInWithGoogle,
+  signOutFirebase,
+} from "@/lib/firebase/client";
+import {
+  ensureUserBootstrap,
+  firebaseApiRequest,
+  restoreJsonBackupToFirestore,
+  subscribeUserFinanceData,
+} from "@/lib/firebase/store";
 import type {
   Account,
+  BackupPayload,
   BillPreset,
   Budget,
   Category,
@@ -54,11 +69,16 @@ interface FinanceContextValue {
   theme: ThemePreference;
   resolvedDark: boolean;
   canInstallPwa: boolean;
+  signInNeedsBrowser: boolean;
+  standaloneSignInUrl: string;
+  signingIn: boolean;
   installPwa: () => Promise<void>;
   setTheme: (theme: ThemePreference) => Promise<void>;
   refresh: (silent?: boolean) => Promise<void>;
   notify: (text: string, type?: ToastMessage["type"]) => void;
+  signInGoogle: () => Promise<boolean>;
   logout: () => Promise<void>;
+  restoreBackup: (payload: BackupPayload) => Promise<number>;
   accountMap: Map<string, Account>;
   categoryMap: Map<string, Category>;
 }
@@ -69,24 +89,10 @@ export async function apiRequest<T = unknown>(
   url: string,
   options?: RequestInit
 ): Promise<T> {
-  const res = await fetch(url, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...(options?.headers ?? {}),
-    },
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error((data as { error?: string }).error || "เกิดข้อผิดพลาดในการเชื่อมต่อเซิร์ฟเวอร์");
-  }
-  return data as T;
+  return firebaseApiRequest<T>(url, options);
 }
 
 export function FinanceProvider({ children }: { children: React.ReactNode }) {
-  const pathname = usePathname();
-  const router = useRouter();
-
   const [user, setUser] = useState<UserProfile | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -105,6 +111,11 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const [resolvedDark, setResolvedDark] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+  const [signInNeedsBrowser, setSignInNeedsBrowser] = useState(false);
+  const [standaloneSignInUrl, setStandaloneSignInUrl] = useState("/");
+
+  const unsubRef = useRef<(() => void) | null>(null);
 
   const notify = useCallback((text: string, type: ToastMessage["type"] = "success") => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -114,9 +125,13 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     }, 3500);
   }, []);
 
-  // Register PWA service worker and capture install prompt
+  // Register PWA service worker, embedded preview check, and capture install prompt
   useEffect(() => {
     if (typeof window === "undefined") return;
+    setStandaloneSignInUrl(getStandaloneSignInUrl());
+    if (isEmbeddedPreview()) {
+      setSignInNeedsBrowser(true);
+    }
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
     }
@@ -146,6 +161,101 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     media.addEventListener("change", apply);
     return () => media.removeEventListener("change", apply);
   }, [theme]);
+
+  // Firebase Auth + Real-Time Firestore Multi-Device Subscriptions
+  useEffect(() => {
+    let active = true;
+
+    const clearState = () => {
+      setUser(null);
+      setAccounts([]);
+      setCategories([]);
+      setTransactions([]);
+      setBudgets([]);
+      setSavingsGoals([]);
+      setSavingsTransactions([]);
+      setTitlePresets([]);
+      setDebts([]);
+      setDebtPayments([]);
+      setMonthlyBills([]);
+      setBillPresets([]);
+    };
+
+    const unsubAuth = onAuthStateChanged(auth, async (fbUser) => {
+      if (unsubRef.current) {
+        unsubRef.current();
+        unsubRef.current = null;
+      }
+
+      if (!fbUser) {
+        if (!active) return;
+        clearState();
+        setError(null);
+        setLoading(false);
+        return;
+      }
+
+      setLoading(true);
+      setError(null);
+      try {
+        const profile = await ensureUserBootstrap(fbUser);
+        if (!active) return;
+        setUser(profile);
+        if (profile.theme) {
+          setThemeState(profile.theme);
+          if (typeof window !== "undefined") {
+            window.localStorage.setItem("pfm_theme", profile.theme);
+          }
+        }
+
+        unsubRef.current = subscribeUserFinanceData(fbUser.uid, {
+          onProfile: (p) => {
+            setUser(p);
+            if (p.theme) {
+              setThemeState(p.theme);
+              if (typeof window !== "undefined") {
+                window.localStorage.setItem("pfm_theme", p.theme);
+              }
+            }
+          },
+          onAccounts: setAccounts,
+          onCategories: setCategories,
+          onTransactions: setTransactions,
+          onBudgets: setBudgets,
+          onSavingsGoals: setSavingsGoals,
+          onSavingsTransactions: setSavingsTransactions,
+          onTitlePresets: setTitlePresets,
+          onDebts: setDebts,
+          onDebtPayments: setDebtPayments,
+          onMonthlyBills: setMonthlyBills,
+          onBillPresets: setBillPresets,
+          onReady: () => {
+            if (active) setLoading(false);
+          },
+          onError: (msg) => {
+            if (!active) return;
+            setError(msg);
+            setLoading(false);
+          },
+        });
+      } catch (err) {
+        if (!active) return;
+        setError(
+          err instanceof Error ? err.message : "ไม่สามารถเชื่อมต่อฐานข้อมูลคลาวด์ได้"
+        );
+        setLoading(false);
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubAuth();
+      if (unsubRef.current) {
+        unsubRef.current();
+        unsubRef.current = null;
+      }
+    };
+  }, []);
 
   const setTheme = useCallback(
     async (next: ThemePreference) => {
@@ -177,155 +287,98 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     setDeferredPrompt(null);
   }, [deferredPrompt, notify]);
 
-  const refresh = useCallback(
-    async (silent = false) => {
-      if (pathname === "/auth" || pathname === "/admin") {
-        setLoading(false);
-        return;
-      }
-      if (!silent) setLoading(true);
-      setError(null);
-      try {
-        const res = await fetch("/api/bootstrap", { cache: "no-store" });
-        if (res.status === 401) {
-          setUser(null);
-          router.replace("/auth");
-          return;
-        }
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data.error || "ไม่สามารถโหลดข้อมูลได้");
-        }
-        setUser(data.user);
-        setAccounts(data.accounts ?? []);
-        setCategories(data.categories ?? []);
-        setTransactions(data.transactions ?? []);
-        setBudgets(data.budgets ?? []);
-        setSavingsGoals(data.savings_goals ?? []);
-        setSavingsTransactions(data.savings_transactions ?? []);
-        setTitlePresets(data.title_presets ?? []);
-        setDebts(data.debts ?? []);
-        setDebtPayments(data.debt_payments ?? []);
-        setMonthlyBills(data.monthly_bills ?? []);
-        setBillPresets(data.bill_presets ?? []);
-        if (data.user?.theme) {
-          setThemeState(data.user.theme);
-          if (typeof window !== "undefined") {
-            window.localStorage.setItem("pfm_theme", data.user.theme);
-          }
-        }
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "เกิดข้อผิดพลาดในการโหลดข้อมูล");
-      } finally {
-        setLoading(false);
-      }
-    },
-    [pathname, router]
-  );
+  const refresh = useCallback(async () => {
+    // Firestore onSnapshot syncs automatically in real time across devices
+    setError(null);
+  }, []);
 
-  useEffect(() => {
-    refresh();
-  }, [refresh]);
+  const signInGoogle = useCallback(async (): Promise<boolean> => {
+    if (signingIn) return false;
+    setSigningIn(true);
+    try {
+      const res = await signInWithGoogle();
+      if (res.needsExternalBrowser) {
+        setSignInNeedsBrowser(true);
+      }
+      if (res.errorMessage) {
+        notify(res.errorMessage, "error");
+        return false;
+      }
+      if (res.user) {
+        setSignInNeedsBrowser(false);
+        notify("เข้าสู่ระบบด้วย Google เรียบร้อยแล้ว ข้อมูลจะซิงก์อัตโนมัติทุกเครื่อง!");
+        return true;
+      }
+      return false;
+    } finally {
+      setSigningIn(false);
+    }
+  }, [signingIn, notify]);
 
   const logout = useCallback(async () => {
-    try {
-      await apiRequest("/api/auth/logout", { method: "POST" });
-    } finally {
-      setUser(null);
-      setAccounts([]);
-      setCategories([]);
-      setTransactions([]);
-      setBudgets([]);
-      setSavingsGoals([]);
-      setSavingsTransactions([]);
-      setTitlePresets([]);
-      setDebts([]);
-      setDebtPayments([]);
-      setMonthlyBills([]);
-      setBillPresets([]);
-      router.replace("/auth");
-      notify("ออกจากระบบเรียบร้อยแล้ว", "info");
-    }
-  }, [notify, router]);
+    await signOutFirebase();
+    notify("ออกจากระบบเรียบร้อยแล้ว", "info");
+  }, [notify]);
+
+  const restoreBackup = useCallback(async (payload: BackupPayload) => {
+    return restoreJsonBackupToFirestore(payload);
+  }, []);
 
   const accountMap = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
   const categoryMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
 
-  const value = useMemo<FinanceContextValue>(
-    () => ({
-      user,
-      accounts,
-      categories,
-      transactions,
-      budgets,
-      savingsGoals,
-      savingsTransactions,
-      titlePresets,
-      debts,
-      debtPayments,
-      monthlyBills,
-      billPresets,
-      loading,
-      error,
-      theme,
-      resolvedDark,
-      canInstallPwa: Boolean(deferredPrompt),
-      installPwa,
-      setTheme,
-      refresh,
-      notify,
-      logout,
-      accountMap,
-      categoryMap,
-    }),
-    [
-      user,
-      accounts,
-      categories,
-      transactions,
-      budgets,
-      savingsGoals,
-      savingsTransactions,
-      titlePresets,
-      debts,
-      debtPayments,
-      monthlyBills,
-      billPresets,
-      loading,
-      error,
-      theme,
-      resolvedDark,
-      deferredPrompt,
-      installPwa,
-      setTheme,
-      refresh,
-      notify,
-      logout,
-      accountMap,
-      categoryMap,
-    ]
-  );
+  const value: FinanceContextValue = {
+    user,
+    accounts,
+    categories,
+    transactions,
+    budgets,
+    savingsGoals,
+    savingsTransactions,
+    titlePresets,
+    debts,
+    debtPayments,
+    monthlyBills,
+    billPresets,
+    loading,
+    error,
+    theme,
+    resolvedDark,
+    canInstallPwa: Boolean(deferredPrompt),
+    signInNeedsBrowser,
+    standaloneSignInUrl,
+    signingIn,
+    installPwa,
+    setTheme,
+    refresh,
+    notify,
+    signInGoogle,
+    logout,
+    restoreBackup,
+    accountMap,
+    categoryMap,
+  };
 
   return (
     <FinanceContext.Provider value={value}>
       {children}
-      {/* Toast Notifications */}
+      {/* Toast Notification Container */}
       <div
         aria-live="polite"
-        className="no-print fixed top-4 right-4 left-4 sm:left-auto z-50 flex flex-col gap-2 pointer-events-none sm:w-80"
+        className="no-print fixed top-4 right-4 left-4 sm:left-auto sm:w-96 z-50 flex flex-col gap-2 pointer-events-none"
       >
-        {toasts.map((t) => (
+        {toasts.map((toast) => (
           <div
-            key={t.id}
+            key={toast.id}
             className={`pointer-events-auto rounded-2xl px-4 py-3 text-sm font-medium shadow-lg border backdrop-blur-md transition-all ${
-              t.type === "error"
+              toast.type === "success"
+                ? "bg-emerald-600/95 text-white border-emerald-500"
+                : toast.type === "error"
                 ? "bg-rose-600/95 text-white border-rose-500"
-                : t.type === "info"
-                ? "bg-slate-900/95 text-white border-slate-700 dark:bg-slate-800"
-                : "bg-emerald-600/95 text-white border-emerald-500"
+                : "bg-slate-800/95 text-white border-slate-700"
             }`}
           >
-            {t.text}
+            {toast.text}
           </div>
         ))}
       </div>
@@ -335,6 +388,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
 
 export function useFinance() {
   const ctx = useContext(FinanceContext);
-  if (!ctx) throw new Error("useFinance must be used inside FinanceProvider");
+  if (!ctx) {
+    throw new Error("useFinance must be used inside FinanceProvider");
+  }
   return ctx;
 }

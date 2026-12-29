@@ -1,0 +1,366 @@
+rules_version = '2';
+
+// Assumed Data Model (per-user private finance subcollections under /users/{userId}):
+// - /users/{userId}: uid (string, immutable, == userId), email (valid email <= 320, immutable), full_name (string <= 120), currency (string <= 10), theme ('light'|'dark'|'system'), created_at (string <= 40, immutable), updated_at (string <= 40)
+// - /users/{userId}/accounts/{accountId}: id (== accountId, immutable), user_id (== userId, immutable), name (<= 120), type ('cash'|'bank'|'ewallet'|'savings'), balance (number), initial_balance (number), color (<= 30), icon (<= 40), is_archived (bool), created_at (<= 40, immutable), updated_at (<= 40)
+// - /users/{userId}/categories/{categoryId}: id (== categoryId, immutable), user_id (== userId, immutable), name (<= 100), type ('income'|'expense'), icon (<= 40), color (<= 30), is_default (bool), created_at (<= 40, immutable)
+// - /users/{userId}/transactions/{txId}: id (== txId, immutable), user_id (== userId, immutable), type ('income'|'expense'|'transfer'), title (<= 200), amount (number > 0), transaction_date (<= 20), category_id (string <= 100 | null), account_id (<= 100), to_account_id (string <= 100 | null), person_name (<= 120), note (<= 1000), receipt_url (string <= 750000 | null), idempotency_key (string <= 120 | null), created_at (<= 40, immutable), updated_at (<= 40)
+// - /users/{userId}/budgets/{budgetId}: id (== budgetId, immutable), user_id (== userId, immutable), category_id (string <= 100 | null), month (<= 10), amount (number > 0), alert_threshold (number 1..100), created_at (<= 40, immutable), updated_at (<= 40)
+// - /users/{userId}/savings_goals/{goalId}: id (== goalId, immutable), user_id (== userId, immutable), name (<= 120), target_amount (number > 0), current_amount (number >= 0), target_date (string <= 20 | null), linked_account_id (string <= 100 | null), icon (<= 40), color (<= 30), status ('active'|'completed'|'paused'), created_at (<= 40, immutable), updated_at (<= 40)
+// - /users/{userId}/savings_transactions/{stxId}: id (== stxId, immutable), user_id (== userId, immutable), goal_id (<= 100), account_id (string <= 100 | null), amount (number > 0), type ('deposit'|'withdraw'), transaction_date (<= 20), note (<= 500), created_at (<= 40, immutable)
+// - /users/{userId}/title_presets/{presetId}: id (== presetId, immutable), user_id (== userId, immutable), type ('income'|'expense'|'transfer'), title (<= 200), default_amount (number > 0 | null), category_id (string <= 100 | null), person_name (<= 120), created_at (<= 40, immutable)
+// - /users/{userId}/debts/{debtId}: id (== debtId, immutable), user_id (== userId, immutable), name (<= 160), type ('credit_card'|'installment'|'loan'|'personal'|'other'), creditor (<= 120), total_amount (number > 0), paid_amount (number >= 0), due_date (string <= 20 | null), interest_rate (number 0..100 | null), note (<= 1000), created_at (<= 40, immutable), updated_at (<= 40)
+// - /users/{userId}/debt_payments/{paymentId}: id (== paymentId, immutable), user_id (== userId, immutable), debt_id (<= 100), account_id (string <= 100 | null), amount (number > 0), payment_date (<= 20), note (<= 500), created_at (<= 40, immutable)
+// - /users/{userId}/monthly_bills/{billId}: id (== billId, immutable), user_id (== userId, immutable), month (<= 10), title (<= 200), amount (number > 0), due_day (number 1..31 | null), due_date (string <= 20 | null), category_id (string <= 100 | null), person_name (<= 120), is_recurring (bool), is_paid (bool), paid_amount (number > 0 | null), paid_date (string <= 20 | null), paid_account_id (string <= 100 | null), paid_transaction_id (string <= 100 | null), note (<= 500), created_at (<= 40, immutable), updated_at (<= 40)
+// - /users/{userId}/bill_presets/{presetId}: id (== presetId, immutable), user_id (== userId, immutable), title (<= 200), default_amount (number > 0 | null), due_day (number 1..31 | null), person_name (<= 120), note (<= 500), created_at (<= 40, immutable)
+//
+// Access Matrix:
+// - All 12 collections under /users/{userId}:
+//   - get, list, create, update, delete: strictly owner only (isOwner(userId)) with schema, type, size, and immutability validation on create/update.
+// - All other paths: denied by default.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() > 0 && val.size() <= maxLen;
+    }
+
+    function isStringMax(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isNullableString(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
+    }
+
+    function isNullablePositiveNumber(val) {
+      return val == null || (val is number && val > 0 && val <= 9999999999.99);
+    }
+
+    function isPositiveMoney(val) {
+      return val is number && val > 0 && val <= 9999999999.99;
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() <= 320
+        && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]{2,}$");
+    }
+
+    function isValidUserProfile(data, userId) {
+      return hasRequiredFields(data, ['uid', 'email', 'full_name', 'currency', 'theme', 'created_at', 'updated_at'])
+        && hasOnlyAllowedFields(data, ['uid', 'email', 'full_name', 'currency', 'theme', 'created_at', 'updated_at'])
+        && data.uid == userId
+        && isNonEmptyString(data.uid, 128)
+        && isValidEmail(data.email)
+        && isNonEmptyString(data.full_name, 120)
+        && isNonEmptyString(data.currency, 10)
+        && data.theme in ['light', 'dark', 'system']
+        && isNonEmptyString(data.created_at, 40)
+        && isNonEmptyString(data.updated_at, 40);
+    }
+
+    function isValidAccount(data, userId, docId) {
+      return hasRequiredFields(data, ['id', 'user_id', 'name', 'type', 'balance', 'initial_balance', 'color', 'icon', 'is_archived', 'created_at', 'updated_at'])
+        && hasOnlyAllowedFields(data, ['id', 'user_id', 'name', 'type', 'balance', 'initial_balance', 'color', 'icon', 'is_archived', 'created_at', 'updated_at'])
+        && data.id == docId
+        && data.user_id == userId
+        && isNonEmptyString(data.id, 100)
+        && isNonEmptyString(data.name, 120)
+        && data.type in ['cash', 'bank', 'ewallet', 'savings']
+        && data.balance is number && data.balance >= -999999999.99 && data.balance <= 9999999999.99
+        && data.initial_balance is number && data.initial_balance >= -999999999.99 && data.initial_balance <= 9999999999.99
+        && isNonEmptyString(data.color, 30)
+        && isNonEmptyString(data.icon, 40)
+        && data.is_archived is bool
+        && isNonEmptyString(data.created_at, 40)
+        && isNonEmptyString(data.updated_at, 40);
+    }
+
+    function isValidCategory(data, userId, docId) {
+      return hasRequiredFields(data, ['id', 'user_id', 'name', 'type', 'icon', 'color', 'is_default', 'created_at'])
+        && hasOnlyAllowedFields(data, ['id', 'user_id', 'name', 'type', 'icon', 'color', 'is_default', 'created_at'])
+        && data.id == docId
+        && data.user_id == userId
+        && isNonEmptyString(data.id, 100)
+        && isNonEmptyString(data.name, 100)
+        && data.type in ['income', 'expense']
+        && isNonEmptyString(data.icon, 40)
+        && isNonEmptyString(data.color, 30)
+        && data.is_default is bool
+        && isNonEmptyString(data.created_at, 40);
+    }
+
+    function isValidTransaction(data, userId, docId) {
+      return hasRequiredFields(data, ['id', 'user_id', 'type', 'title', 'amount', 'transaction_date', 'category_id', 'account_id', 'to_account_id', 'person_name', 'note', 'receipt_url', 'idempotency_key', 'created_at', 'updated_at'])
+        && hasOnlyAllowedFields(data, ['id', 'user_id', 'type', 'title', 'amount', 'transaction_date', 'category_id', 'account_id', 'to_account_id', 'person_name', 'note', 'receipt_url', 'idempotency_key', 'created_at', 'updated_at'])
+        && data.id == docId
+        && data.user_id == userId
+        && isNonEmptyString(data.id, 100)
+        && data.type in ['income', 'expense', 'transfer']
+        && isNonEmptyString(data.title, 200)
+        && isPositiveMoney(data.amount)
+        && isNonEmptyString(data.transaction_date, 20)
+        && isNullableString(data.category_id, 100)
+        && isStringMax(data.account_id, 100)
+        && isNullableString(data.to_account_id, 100)
+        && isStringMax(data.person_name, 120)
+        && isStringMax(data.note, 1000)
+        && isNullableString(data.receipt_url, 750000)
+        && isNullableString(data.idempotency_key, 120)
+        && isNonEmptyString(data.created_at, 40)
+        && isNonEmptyString(data.updated_at, 40);
+    }
+
+    function isValidBudget(data, userId, docId) {
+      return hasRequiredFields(data, ['id', 'user_id', 'category_id', 'month', 'amount', 'alert_threshold', 'created_at', 'updated_at'])
+        && hasOnlyAllowedFields(data, ['id', 'user_id', 'category_id', 'month', 'amount', 'alert_threshold', 'created_at', 'updated_at'])
+        && data.id == docId
+        && data.user_id == userId
+        && isNonEmptyString(data.id, 100)
+        && isNullableString(data.category_id, 100)
+        && isNonEmptyString(data.month, 10)
+        && isPositiveMoney(data.amount)
+        && data.alert_threshold is number && data.alert_threshold >= 1 && data.alert_threshold <= 100
+        && isNonEmptyString(data.created_at, 40)
+        && isNonEmptyString(data.updated_at, 40);
+    }
+
+    function isValidSavingsGoal(data, userId, docId) {
+      return hasRequiredFields(data, ['id', 'user_id', 'name', 'target_amount', 'current_amount', 'target_date', 'linked_account_id', 'icon', 'color', 'status', 'created_at', 'updated_at'])
+        && hasOnlyAllowedFields(data, ['id', 'user_id', 'name', 'target_amount', 'current_amount', 'target_date', 'linked_account_id', 'icon', 'color', 'status', 'created_at', 'updated_at'])
+        && data.id == docId
+        && data.user_id == userId
+        && isNonEmptyString(data.id, 100)
+        && isNonEmptyString(data.name, 120)
+        && isPositiveMoney(data.target_amount)
+        && data.current_amount is number && data.current_amount >= 0 && data.current_amount <= 9999999999.99
+        && isNullableString(data.target_date, 20)
+        && isNullableString(data.linked_account_id, 100)
+        && isNonEmptyString(data.icon, 40)
+        && isNonEmptyString(data.color, 30)
+        && data.status in ['active', 'completed', 'paused']
+        && isNonEmptyString(data.created_at, 40)
+        && isNonEmptyString(data.updated_at, 40);
+    }
+
+    function isValidSavingsTransaction(data, userId, docId) {
+      return hasRequiredFields(data, ['id', 'user_id', 'goal_id', 'account_id', 'amount', 'type', 'transaction_date', 'note', 'created_at'])
+        && hasOnlyAllowedFields(data, ['id', 'user_id', 'goal_id', 'account_id', 'amount', 'type', 'transaction_date', 'note', 'created_at'])
+        && data.id == docId
+        && data.user_id == userId
+        && isNonEmptyString(data.id, 100)
+        && isNonEmptyString(data.goal_id, 100)
+        && isNullableString(data.account_id, 100)
+        && isPositiveMoney(data.amount)
+        && data.type in ['deposit', 'withdraw']
+        && isNonEmptyString(data.transaction_date, 20)
+        && isStringMax(data.note, 500)
+        && isNonEmptyString(data.created_at, 40);
+    }
+
+    function isValidTitlePreset(data, userId, docId) {
+      return hasRequiredFields(data, ['id', 'user_id', 'type', 'title', 'default_amount', 'category_id', 'person_name', 'created_at'])
+        && hasOnlyAllowedFields(data, ['id', 'user_id', 'type', 'title', 'default_amount', 'category_id', 'person_name', 'created_at'])
+        && data.id == docId
+        && data.user_id == userId
+        && isNonEmptyString(data.id, 100)
+        && data.type in ['income', 'expense', 'transfer']
+        && isNonEmptyString(data.title, 200)
+        && isNullablePositiveNumber(data.default_amount)
+        && isNullableString(data.category_id, 100)
+        && isStringMax(data.person_name, 120)
+        && isNonEmptyString(data.created_at, 40);
+    }
+
+    function isValidDebt(data, userId, docId) {
+      return hasRequiredFields(data, ['id', 'user_id', 'name', 'type', 'creditor', 'total_amount', 'paid_amount', 'due_date', 'interest_rate', 'note', 'created_at', 'updated_at'])
+        && hasOnlyAllowedFields(data, ['id', 'user_id', 'name', 'type', 'creditor', 'total_amount', 'paid_amount', 'due_date', 'interest_rate', 'note', 'created_at', 'updated_at'])
+        && data.id == docId
+        && data.user_id == userId
+        && isNonEmptyString(data.id, 100)
+        && isNonEmptyString(data.name, 160)
+        && data.type in ['credit_card', 'installment', 'loan', 'personal', 'other']
+        && isStringMax(data.creditor, 120)
+        && isPositiveMoney(data.total_amount)
+        && data.paid_amount is number && data.paid_amount >= 0 && data.paid_amount <= 9999999999.99
+        && isNullableString(data.due_date, 20)
+        && (data.interest_rate == null || (data.interest_rate is number && data.interest_rate >= 0 && data.interest_rate <= 100))
+        && isStringMax(data.note, 1000)
+        && isNonEmptyString(data.created_at, 40)
+        && isNonEmptyString(data.updated_at, 40);
+    }
+
+    function isValidDebtPayment(data, userId, docId) {
+      return hasRequiredFields(data, ['id', 'user_id', 'debt_id', 'account_id', 'amount', 'payment_date', 'note', 'created_at'])
+        && hasOnlyAllowedFields(data, ['id', 'user_id', 'debt_id', 'account_id', 'amount', 'payment_date', 'note', 'created_at'])
+        && data.id == docId
+        && data.user_id == userId
+        && isNonEmptyString(data.id, 100)
+        && isNonEmptyString(data.debt_id, 100)
+        && isNullableString(data.account_id, 100)
+        && isPositiveMoney(data.amount)
+        && isNonEmptyString(data.payment_date, 20)
+        && isStringMax(data.note, 500)
+        && isNonEmptyString(data.created_at, 40);
+    }
+
+    function isValidMonthlyBill(data, userId, docId) {
+      return hasRequiredFields(data, ['id', 'user_id', 'month', 'title', 'amount', 'due_day', 'due_date', 'category_id', 'person_name', 'is_recurring', 'is_paid', 'paid_amount', 'paid_date', 'paid_account_id', 'paid_transaction_id', 'note', 'created_at', 'updated_at'])
+        && hasOnlyAllowedFields(data, ['id', 'user_id', 'month', 'title', 'amount', 'due_day', 'due_date', 'category_id', 'person_name', 'is_recurring', 'is_paid', 'paid_amount', 'paid_date', 'paid_account_id', 'paid_transaction_id', 'note', 'created_at', 'updated_at'])
+        && data.id == docId
+        && data.user_id == userId
+        && isNonEmptyString(data.id, 100)
+        && isNonEmptyString(data.month, 10)
+        && isNonEmptyString(data.title, 200)
+        && isPositiveMoney(data.amount)
+        && (data.due_day == null || (data.due_day is number && data.due_day >= 1 && data.due_day <= 31))
+        && isNullableString(data.due_date, 20)
+        && isNullableString(data.category_id, 100)
+        && isStringMax(data.person_name, 120)
+        && data.is_recurring is bool
+        && data.is_paid is bool
+        && isNullablePositiveNumber(data.paid_amount)
+        && isNullableString(data.paid_date, 20)
+        && isNullableString(data.paid_account_id, 100)
+        && isNullableString(data.paid_transaction_id, 100)
+        && isStringMax(data.note, 500)
+        && isNonEmptyString(data.created_at, 40)
+        && isNonEmptyString(data.updated_at, 40);
+    }
+
+    function isValidBillPreset(data, userId, docId) {
+      return hasRequiredFields(data, ['id', 'user_id', 'title', 'default_amount', 'due_day', 'person_name', 'note', 'created_at'])
+        && hasOnlyAllowedFields(data, ['id', 'user_id', 'title', 'default_amount', 'due_day', 'person_name', 'note', 'created_at'])
+        && data.id == docId
+        && data.user_id == userId
+        && isNonEmptyString(data.id, 100)
+        && isNonEmptyString(data.title, 200)
+        && isNullablePositiveNumber(data.default_amount)
+        && (data.due_day == null || (data.due_day is number && data.due_day >= 1 && data.due_day <= 31))
+        && isStringMax(data.person_name, 120)
+        && isStringMax(data.note, 500)
+        && isNonEmptyString(data.created_at, 40);
+    }
+
+    match /users/{userId} {
+      allow get, list, delete: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUserProfile(request.resource.data, userId);
+      allow update: if isOwner(userId)
+        && isValidUserProfile(request.resource.data, userId)
+        && areImmutableFieldsUnchanged(['uid', 'email', 'created_at']);
+
+      match /accounts/{accountId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidAccount(request.resource.data, userId, accountId);
+        allow update: if isOwner(userId)
+          && isValidAccount(request.resource.data, userId, accountId)
+          && areImmutableFieldsUnchanged(['id', 'user_id', 'created_at']);
+      }
+
+      match /categories/{categoryId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidCategory(request.resource.data, userId, categoryId);
+        allow update: if isOwner(userId)
+          && isValidCategory(request.resource.data, userId, categoryId)
+          && areImmutableFieldsUnchanged(['id', 'user_id', 'created_at']);
+      }
+
+      match /transactions/{txId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidTransaction(request.resource.data, userId, txId);
+        allow update: if isOwner(userId)
+          && isValidTransaction(request.resource.data, userId, txId)
+          && areImmutableFieldsUnchanged(['id', 'user_id', 'created_at']);
+      }
+
+      match /budgets/{budgetId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidBudget(request.resource.data, userId, budgetId);
+        allow update: if isOwner(userId)
+          && isValidBudget(request.resource.data, userId, budgetId)
+          && areImmutableFieldsUnchanged(['id', 'user_id', 'created_at']);
+      }
+
+      match /savings_goals/{goalId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidSavingsGoal(request.resource.data, userId, goalId);
+        allow update: if isOwner(userId)
+          && isValidSavingsGoal(request.resource.data, userId, goalId)
+          && areImmutableFieldsUnchanged(['id', 'user_id', 'created_at']);
+      }
+
+      match /savings_transactions/{stxId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidSavingsTransaction(request.resource.data, userId, stxId);
+        allow update: if isOwner(userId)
+          && isValidSavingsTransaction(request.resource.data, userId, stxId)
+          && areImmutableFieldsUnchanged(['id', 'user_id', 'created_at']);
+      }
+
+      match /title_presets/{presetId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidTitlePreset(request.resource.data, userId, presetId);
+        allow update: if isOwner(userId)
+          && isValidTitlePreset(request.resource.data, userId, presetId)
+          && areImmutableFieldsUnchanged(['id', 'user_id', 'created_at']);
+      }
+
+      match /debts/{debtId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidDebt(request.resource.data, userId, debtId);
+        allow update: if isOwner(userId)
+          && isValidDebt(request.resource.data, userId, debtId)
+          && areImmutableFieldsUnchanged(['id', 'user_id', 'created_at']);
+      }
+
+      match /debt_payments/{paymentId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidDebtPayment(request.resource.data, userId, paymentId);
+        allow update: if isOwner(userId)
+          && isValidDebtPayment(request.resource.data, userId, paymentId)
+          && areImmutableFieldsUnchanged(['id', 'user_id', 'created_at']);
+      }
+
+      match /monthly_bills/{billId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidMonthlyBill(request.resource.data, userId, billId);
+        allow update: if isOwner(userId)
+          && isValidMonthlyBill(request.resource.data, userId, billId)
+          && areImmutableFieldsUnchanged(['id', 'user_id', 'created_at']);
+      }
+
+      match /bill_presets/{presetId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidBillPreset(request.resource.data, userId, presetId);
+        allow update: if isOwner(userId)
+          && isValidBillPreset(request.resource.data, userId, presetId)
+          && areImmutableFieldsUnchanged(['id', 'user_id', 'created_at']);
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

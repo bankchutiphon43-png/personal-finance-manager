@@ -1,0 +1,274 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Authenticated user's private profile and app preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 320 },
+        "full_name": { "type": "string", "maxLength": 120 },
+        "currency": { "type": "string", "maxLength": 10 },
+        "theme": { "type": "string", "enum": ["light", "dark", "system"] },
+        "created_at": { "type": "string", "maxLength": 40 },
+        "updated_at": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["uid", "email", "full_name", "currency", "theme", "created_at", "updated_at"]
+    },
+    "Account": {
+      "title": "Financial Account",
+      "description": "Cash, bank account, e-wallet, or savings account owned by the user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "user_id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "type": { "type": "string", "enum": ["cash", "bank", "ewallet", "savings"] },
+        "balance": { "type": "number" },
+        "initial_balance": { "type": "number" },
+        "color": { "type": "string", "maxLength": 30 },
+        "icon": { "type": "string", "maxLength": 40 },
+        "is_archived": { "type": "boolean" },
+        "created_at": { "type": "string", "maxLength": 40 },
+        "updated_at": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "user_id", "name", "type", "balance", "initial_balance", "color", "icon", "is_archived", "created_at", "updated_at"]
+    },
+    "Category": {
+      "title": "Transaction Category",
+      "description": "Income or expense category owned by the user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "user_id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 100 },
+        "type": { "type": "string", "enum": ["income", "expense"] },
+        "icon": { "type": "string", "maxLength": 40 },
+        "color": { "type": "string", "maxLength": 30 },
+        "is_default": { "type": "boolean" },
+        "created_at": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "user_id", "name", "type", "icon", "color", "is_default", "created_at"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Income, expense, or account transfer entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "user_id": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["income", "expense", "transfer"] },
+        "title": { "type": "string", "maxLength": 200 },
+        "amount": { "type": "number" },
+        "transaction_date": { "type": "string", "maxLength": 20 },
+        "category_id": { "type": ["string", "null"], "maxLength": 100 },
+        "account_id": { "type": "string", "maxLength": 100 },
+        "to_account_id": { "type": ["string", "null"], "maxLength": 100 },
+        "person_name": { "type": "string", "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 1000 },
+        "receipt_url": { "type": ["string", "null"], "maxLength": 750000 },
+        "idempotency_key": { "type": ["string", "null"], "maxLength": 120 },
+        "created_at": { "type": "string", "maxLength": 40 },
+        "updated_at": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "user_id", "type", "title", "amount", "transaction_date", "category_id", "account_id", "to_account_id", "person_name", "note", "receipt_url", "idempotency_key", "created_at", "updated_at"]
+    },
+    "Budget": {
+      "title": "Monthly Budget",
+      "description": "Overall or per-category monthly spending limit.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "user_id": { "type": "string", "maxLength": 128 },
+        "category_id": { "type": ["string", "null"], "maxLength": 100 },
+        "month": { "type": "string", "maxLength": 10 },
+        "amount": { "type": "number" },
+        "alert_threshold": { "type": "number" },
+        "created_at": { "type": "string", "maxLength": 40 },
+        "updated_at": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "user_id", "category_id", "month", "amount", "alert_threshold", "created_at", "updated_at"]
+    },
+    "SavingsGoal": {
+      "title": "Savings Goal",
+      "description": "Personal savings target and progress.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "user_id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "target_amount": { "type": "number" },
+        "current_amount": { "type": "number" },
+        "target_date": { "type": ["string", "null"], "maxLength": 20 },
+        "linked_account_id": { "type": ["string", "null"], "maxLength": 100 },
+        "icon": { "type": "string", "maxLength": 40 },
+        "color": { "type": "string", "maxLength": 30 },
+        "status": { "type": "string", "enum": ["active", "completed", "paused"] },
+        "created_at": { "type": "string", "maxLength": 40 },
+        "updated_at": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "user_id", "name", "target_amount", "current_amount", "target_date", "linked_account_id", "icon", "color", "status", "created_at", "updated_at"]
+    },
+    "SavingsTransaction": {
+      "title": "Savings Transaction",
+      "description": "Deposit or withdrawal linked to a savings goal.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "user_id": { "type": "string", "maxLength": 128 },
+        "goal_id": { "type": "string", "maxLength": 100 },
+        "account_id": { "type": ["string", "null"], "maxLength": 100 },
+        "amount": { "type": "number" },
+        "type": { "type": "string", "enum": ["deposit", "withdraw"] },
+        "transaction_date": { "type": "string", "maxLength": 20 },
+        "note": { "type": "string", "maxLength": 500 },
+        "created_at": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "user_id", "goal_id", "account_id", "amount", "type", "transaction_date", "note", "created_at"]
+    },
+    "TitlePreset": {
+      "title": "Title Preset",
+      "description": "Saved reusable transaction title template.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "user_id": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["income", "expense", "transfer"] },
+        "title": { "type": "string", "maxLength": 200 },
+        "default_amount": { "type": ["number", "null"] },
+        "category_id": { "type": ["string", "null"], "maxLength": 100 },
+        "person_name": { "type": "string", "maxLength": 120 },
+        "created_at": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "user_id", "type", "title", "default_amount", "category_id", "person_name", "created_at"]
+    },
+    "Debt": {
+      "title": "Debt",
+      "description": "Personal debt record tracking total, paid, and remaining balances.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "user_id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 160 },
+        "type": { "type": "string", "enum": ["credit_card", "installment", "loan", "personal", "other"] },
+        "creditor": { "type": "string", "maxLength": 120 },
+        "total_amount": { "type": "number" },
+        "paid_amount": { "type": "number" },
+        "due_date": { "type": ["string", "null"], "maxLength": 20 },
+        "interest_rate": { "type": ["number", "null"] },
+        "note": { "type": "string", "maxLength": 1000 },
+        "created_at": { "type": "string", "maxLength": 40 },
+        "updated_at": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "user_id", "name", "type", "creditor", "total_amount", "paid_amount", "due_date", "interest_rate", "note", "created_at", "updated_at"]
+    },
+    "DebtPayment": {
+      "title": "Debt Payment",
+      "description": "Payment log applied against a debt record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "user_id": { "type": "string", "maxLength": 128 },
+        "debt_id": { "type": "string", "maxLength": 100 },
+        "account_id": { "type": ["string", "null"], "maxLength": 100 },
+        "amount": { "type": "number" },
+        "payment_date": { "type": "string", "maxLength": 20 },
+        "note": { "type": "string", "maxLength": 500 },
+        "created_at": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "user_id", "debt_id", "account_id", "amount", "payment_date", "note", "created_at"]
+    },
+    "MonthlyBill": {
+      "title": "Monthly Bill",
+      "description": "Standalone monthly due-item checklist entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "user_id": { "type": "string", "maxLength": 128 },
+        "month": { "type": "string", "maxLength": 10 },
+        "title": { "type": "string", "maxLength": 200 },
+        "amount": { "type": "number" },
+        "due_day": { "type": ["number", "null"] },
+        "due_date": { "type": ["string", "null"], "maxLength": 20 },
+        "category_id": { "type": ["string", "null"], "maxLength": 100 },
+        "person_name": { "type": "string", "maxLength": 120 },
+        "is_recurring": { "type": "boolean" },
+        "is_paid": { "type": "boolean" },
+        "paid_amount": { "type": ["number", "null"] },
+        "paid_date": { "type": ["string", "null"], "maxLength": 20 },
+        "paid_account_id": { "type": ["string", "null"], "maxLength": 100 },
+        "paid_transaction_id": { "type": ["string", "null"], "maxLength": 100 },
+        "note": { "type": "string", "maxLength": 500 },
+        "created_at": { "type": "string", "maxLength": 40 },
+        "updated_at": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "user_id", "month", "title", "amount", "due_day", "due_date", "category_id", "person_name", "is_recurring", "is_paid", "paid_amount", "paid_date", "paid_account_id", "paid_transaction_id", "note", "created_at", "updated_at"]
+    },
+    "BillPreset": {
+      "title": "Bill Preset",
+      "description": "Reusable monthly bill template saved for future months.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "user_id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "default_amount": { "type": ["number", "null"] },
+        "due_day": { "type": ["number", "null"] },
+        "person_name": { "type": "string", "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 500 },
+        "created_at": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "user_id", "title", "default_amount", "due_day", "person_name", "note", "created_at"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Private user profile and theme preferences"
+    },
+    "/users/{userId}/accounts/{accountId}": {
+      "schema": "Account",
+      "description": "User's cash, bank, e-wallet, and savings accounts"
+    },
+    "/users/{userId}/categories/{categoryId}": {
+      "schema": "Category",
+      "description": "User's income and expense categories"
+    },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": "Transaction",
+      "description": "User's income, expense, and transfer records"
+    },
+    "/users/{userId}/budgets/{budgetId}": {
+      "schema": "Budget",
+      "description": "User's monthly budgets"
+    },
+    "/users/{userId}/savings_goals/{goalId}": {
+      "schema": "SavingsGoal",
+      "description": "User's savings goals"
+    },
+    "/users/{userId}/savings_transactions/{stxId}": {
+      "schema": "SavingsTransaction",
+      "description": "User's savings deposits and withdrawals"
+    },
+    "/users/{userId}/title_presets/{presetId}": {
+      "schema": "TitlePreset",
+      "description": "User's saved transaction title templates"
+    },
+    "/users/{userId}/debts/{debtId}": {
+      "schema": "Debt",
+      "description": "User's debt items"
+    },
+    "/users/{userId}/debt_payments/{paymentId}": {
+      "schema": "DebtPayment",
+      "description": "User's debt payment history"
+    },
+    "/users/{userId}/monthly_bills/{billId}": {
+      "schema": "MonthlyBill",
+      "description": "User's monthly bills checklist"
+    },
+    "/users/{userId}/bill_presets/{presetId}": {
+      "schema": "BillPreset",
+      "description": "User's saved recurring monthly bill templates"
+    }
+  }
+}
