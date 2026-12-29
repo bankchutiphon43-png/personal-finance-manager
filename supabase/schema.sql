@@ -533,19 +533,20 @@ create policy "debt_payments_insert_own" on public.debt_payments
 create policy "debt_payments_delete_own" on public.debt_payments
   for delete using (auth.uid() = user_id);
 
--- MONTHLY BILLS (รายการที่ต้องจ่ายประจำเดือน)
+-- MONTHLY BILLS (รายการที่ต้องจ่ายประจำเดือน — แยกอิสระจากรายรับ–รายจ่าย)
 create table if not exists public.monthly_bills (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
   month text not null check (month ~ '^\d{4}-\d{2}$'),
   title text not null,
-  amount numeric(14,2) not null check (amount > 0),
+  amount numeric(14,2) not null check (amount >= 0),
   due_day int check (due_day is null or (due_day >= 1 and due_day <= 31)),
+  due_date date,
   category_id uuid references public.categories(id) on delete set null,
   person_name text not null default '',
   is_recurring boolean not null default true,
   is_paid boolean not null default false,
-  paid_amount numeric(14,2) check (paid_amount is null or paid_amount > 0),
+  paid_amount numeric(14,2) check (paid_amount is null or paid_amount >= 0),
   paid_date date,
   paid_account_id uuid references public.accounts(id) on delete set null,
   paid_transaction_id uuid references public.transactions(id) on delete set null,
@@ -566,16 +567,37 @@ alter table public.monthly_bills enable row level security;
 create policy "monthly_bills_select_own" on public.monthly_bills
   for select using (auth.uid() = user_id);
 create policy "monthly_bills_insert_own" on public.monthly_bills
-  for insert with check (
-    auth.uid() = user_id
-    and (category_id is null or exists (select 1 from public.categories c where c.id = category_id and c.user_id = auth.uid()))
-  );
+  for insert with check (auth.uid() = user_id);
 create policy "monthly_bills_update_own" on public.monthly_bills
-  for update using (auth.uid() = user_id) with check (
-    auth.uid() = user_id
-    and (category_id is null or exists (select 1 from public.categories c where c.id = category_id and c.user_id = auth.uid()))
-  );
+  for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
 create policy "monthly_bills_delete_own" on public.monthly_bills
+  for delete using (auth.uid() = user_id);
+
+-- BILL PRESETS (รายการที่ต้องจ่ายที่บันทึกไว้ใช้ซ้ำในเดือนถัดไป)
+create table if not exists public.bill_presets (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  title text not null,
+  default_amount numeric(14,2) check (default_amount is null or default_amount > 0),
+  due_day int check (due_day is null or (due_day >= 1 and due_day <= 31)),
+  person_name text not null default '',
+  note text not null default '',
+  created_at timestamptz not null default now(),
+  unique (user_id, title)
+);
+
+create index if not exists idx_bill_presets_user
+  on public.bill_presets(user_id, created_at desc);
+
+alter table public.bill_presets enable row level security;
+
+create policy "bill_presets_select_own" on public.bill_presets
+  for select using (auth.uid() = user_id);
+create policy "bill_presets_insert_own" on public.bill_presets
+  for insert with check (auth.uid() = user_id);
+create policy "bill_presets_update_own" on public.bill_presets
+  for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
+create policy "bill_presets_delete_own" on public.bill_presets
   for delete using (auth.uid() = user_id);
 
 -- ============================================================================

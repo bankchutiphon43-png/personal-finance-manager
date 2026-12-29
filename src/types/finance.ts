@@ -150,6 +150,7 @@ export interface MonthlyBill {
   title: string;
   amount: number;
   due_day: number | null;
+  due_date: string | null; // YYYY-MM-DD
   category_id: string | null;
   person_name: string;
   is_recurring: boolean;
@@ -161,6 +162,17 @@ export interface MonthlyBill {
   note: string;
   created_at: string;
   updated_at: string;
+}
+
+export interface BillPreset {
+  id: string;
+  user_id: string;
+  title: string;
+  default_amount: number | null;
+  due_day: number | null;
+  person_name: string;
+  note: string;
+  created_at: string;
 }
 
 export interface BackupPayload {
@@ -176,4 +188,5 @@ export interface BackupPayload {
   debts?: Debt[];
   debt_payments?: DebtPayment[];
   monthly_bills?: MonthlyBill[];
+  bill_presets?: BillPreset[];
 }

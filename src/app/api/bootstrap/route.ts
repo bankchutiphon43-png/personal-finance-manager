@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   listAccounts,
+  listBillPresets,
   listBudgets,
   listCategories,
   listDebtPayments,
@@ -29,6 +30,7 @@ export async function GET() {
       debts,
       debt_payments,
       monthly_bills,
+      bill_presets,
     ] = await Promise.all([
       listAccounts(user.id),
       listCategories(user.id),
@@ -40,6 +42,7 @@ export async function GET() {
       listDebts(user.id),
       listDebtPayments(user.id),
       listMonthlyBills(user.id),
+      listBillPresets(user.id),
     ]);
 
     return NextResponse.json({
@@ -54,6 +57,7 @@ export async function GET() {
       debts,
       debt_payments,
       monthly_bills,
+      bill_presets,
     });
   } catch (err) {
     return handleApiError(err);

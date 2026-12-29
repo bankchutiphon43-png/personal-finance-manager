@@ -17,7 +17,7 @@ export async function PATCH(
     const { id } = await context.params;
     const body = await request.json();
 
-    if (body && (body.action === "pay" || body.action === "unpay")) {
+    if (body && (body.action === "pay" || body.action === "unpay" || body.action === "toggle")) {
       const parsed = payMonthlyBillSchema.parse(body);
       const result = await payOrUnpayMonthlyBill(user.id, id, parsed);
       return NextResponse.json(result);

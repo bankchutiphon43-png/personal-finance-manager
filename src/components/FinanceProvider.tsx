@@ -11,6 +11,7 @@ import React, {
 import { usePathname, useRouter } from "next/navigation";
 import type {
   Account,
+  BillPreset,
   Budget,
   Category,
   Debt,
@@ -47,6 +48,7 @@ interface FinanceContextValue {
   debts: Debt[];
   debtPayments: DebtPayment[];
   monthlyBills: MonthlyBill[];
+  billPresets: BillPreset[];
   loading: boolean;
   error: string | null;
   theme: ThemePreference;
@@ -96,6 +98,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const [debts, setDebts] = useState<Debt[]>([]);
   const [debtPayments, setDebtPayments] = useState<DebtPayment[]>([]);
   const [monthlyBills, setMonthlyBills] = useState<MonthlyBill[]>([]);
+  const [billPresets, setBillPresets] = useState<BillPreset[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [theme, setThemeState] = useState<ThemePreference>("system");
@@ -204,6 +207,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         setDebts(data.debts ?? []);
         setDebtPayments(data.debt_payments ?? []);
         setMonthlyBills(data.monthly_bills ?? []);
+        setBillPresets(data.bill_presets ?? []);
         if (data.user?.theme) {
           setThemeState(data.user.theme);
           if (typeof window !== "undefined") {
@@ -238,6 +242,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       setDebts([]);
       setDebtPayments([]);
       setMonthlyBills([]);
+      setBillPresets([]);
       router.replace("/auth");
       notify("ออกจากระบบเรียบร้อยแล้ว", "info");
     }
@@ -259,6 +264,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       debts,
       debtPayments,
       monthlyBills,
+      billPresets,
       loading,
       error,
       theme,
@@ -284,6 +290,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       debts,
       debtPayments,
       monthlyBills,
+      billPresets,
       loading,
       error,
       theme,

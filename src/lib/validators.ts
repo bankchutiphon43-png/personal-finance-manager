@@ -199,20 +199,42 @@ export const monthlyBillSchema = z.object({
     .max(120, "ชื่อรายการยาวเกิน 120 ตัวอักษร"),
   amount: moneyAmount,
   due_day: z.number().int().min(1).max(31).nullable().optional(),
+  due_date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable()
+    .optional()
+    .or(z.literal("")),
   category_id: z.string().nullable().optional(),
   person_name: z.string().trim().max(100, "ชื่อผู้รับเงินยาวเกิน 100 ตัวอักษร").default(""),
   is_recurring: z.boolean().default(true),
+  save_preset: z.boolean().optional().default(true),
   note: z.string().max(300, "หมายเหตุยาวเกิน 300 ตัวอักษร").default(""),
 });
 
 export const payMonthlyBillSchema = z.object({
-  action: z.enum(["pay", "unpay"]),
-  paid_amount: moneyAmount.optional(),
+  action: z.enum(["pay", "unpay", "toggle"]),
   paid_date: dateString.optional(),
-  record_transaction: z.boolean().optional().default(true),
-  account_id: z.string().nullable().optional(),
 });
 
 export const copyRecurringBillsSchema = z.object({
   month: z.string().regex(/^\d{4}-\d{2}$/, "รูปแบบเดือนไม่ถูกต้อง (YYYY-MM)"),
+});
+
+export const billPresetSchema = z.object({
+  title: z
+    .string()
+    .trim()
+    .min(1, "กรุณากรอกชื่อรายการที่ต้องจ่าย")
+    .max(120, "ชื่อรายการยาวเกิน 120 ตัวอักษร"),
+  default_amount: z
+    .number({ invalid_type_error: "จำนวนเงินต้องเป็นตัวเลข" })
+    .finite()
+    .positive("จำนวนเงินต้องมากกว่า 0")
+    .max(9999999999.99)
+    .nullable()
+    .optional(),
+  due_day: z.number().int().min(1).max(31).nullable().optional(),
+  person_name: z.string().trim().max(100, "ชื่อผู้รับเงินยาวเกิน 100 ตัวอักษร").default(""),
+  note: z.string().max(300, "หมายเหตุยาวเกิน 300 ตัวอักษร").default(""),
 });

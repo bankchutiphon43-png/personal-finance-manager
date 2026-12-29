@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import {
+  Bookmark,
   CalendarClock,
   Check,
   ChevronLeft,
@@ -25,15 +26,15 @@ import {
   roundMoney,
   shiftMonth,
 } from "@/lib/format";
-import { isDebtCategory } from "@/lib/debt-sync";
-import type { MonthlyBill } from "@/types/finance";
+import type { BillPreset, MonthlyBill } from "@/types/finance";
 
 interface BillCandidate {
   title: string;
   amount: number | null;
-  category_id: string;
+  due_day: number | null;
   person_name: string;
-  source: "debt" | "preset" | "expense";
+  note: string;
+  isSaved: boolean;
 }
 
 function getDueDateISO(month: string, dueDay: number | null): string | null {
@@ -44,6 +45,17 @@ function getDueDateISO(month: string, dueDay: number | null): string | null {
   return `${month}-${String(clamped).padStart(2, "0")}`;
 }
 
+function resolveBillDueDate(bill: MonthlyBill): string | null {
+  if (bill.due_date && /^\d{4}-\d{2}-\d{2}$/.test(bill.due_date)) return bill.due_date;
+  return getDueDateISO(bill.month, bill.due_day);
+}
+
+function extractDayFromIso(iso: string): number | null {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
+  const d = Number(iso.slice(8, 10));
+  return d >= 1 && d <= 31 ? d : null;
+}
+
 function getDueBadge(bill: MonthlyBill): { label: string; cls: string } {
   if (bill.is_paid) {
     return {
@@ -51,7 +63,7 @@ function getDueBadge(bill: MonthlyBill): { label: string; cls: string } {
       cls: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300",
     };
   }
-  const dueIso = getDueDateISO(bill.month, bill.due_day);
+  const dueIso = resolveBillDueDate(bill);
   if (!dueIso) {
     return {
       label: "ยังไม่ระบุวันครบกำหนด",
@@ -91,18 +103,8 @@ function normKey(s: string): string {
 }
 
 export default function BillsPage() {
-  const {
-    monthlyBills,
-    accounts,
-    categories,
-    transactions,
-    titlePresets,
-    debts,
-    accountMap,
-    categoryMap,
-    refresh,
-    notify,
-  } = useFinance();
+  const { monthlyBills, billPresets, transactions, titlePresets, debts, refresh, notify } =
+    useFinance();
 
   const currentMonth = getCurrentMonthISO();
   const [selectedMonth, setSelectedMonth] = useState(currentMonth);
@@ -113,31 +115,26 @@ export default function BillsPage() {
   const [editing, setEditing] = useState<MonthlyBill | null>(null);
   const [title, setTitle] = useState("");
   const [amount, setAmount] = useState("");
-  const [dueDay, setDueDay] = useState("");
-  const [categoryId, setCategoryId] = useState("");
+  const [dueDate, setDueDate] = useState("");
   const [personName, setPersonName] = useState("");
-  const [isRecurring, setIsRecurring] = useState(true);
+  const [savePreset, setSavePreset] = useState(true);
   const [note, setNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  // Pay modal
-  const [payTarget, setPayTarget] = useState<MonthlyBill | null>(null);
-  const [paidAmount, setPaidAmount] = useState("");
-  const [paidDate, setPaidDate] = useState(getTodayISO());
-  const [recordTx, setRecordTx] = useState(true);
-  const [payAccountId, setPayAccountId] = useState("");
-  const [paySubmitting, setPaySubmitting] = useState(false);
+  // Saved presets manager modal
+  const [presetsOpen, setPresetsOpen] = useState(false);
+  const [presetTitle, setPresetTitle] = useState("");
+  const [presetAmount, setPresetAmount] = useState("");
+  const [presetDueDate, setPresetDueDate] = useState("");
+  const [presetPerson, setPresetPerson] = useState("");
+  const [presetSubmitting, setPresetSubmitting] = useState(false);
 
-  // Delete modal
+  // Delete modals
   const [deleteTarget, setDeleteTarget] = useState<MonthlyBill | null>(null);
+  const [deletePresetTarget, setDeletePresetTarget] = useState<BillPreset | null>(null);
   const [deleting, setDeleting] = useState(false);
-
-  const [copying, setCopying] = useState(false);
-
-  const expenseCategories = useMemo(
-    () => categories.filter((c) => c.type === "expense"),
-    [categories]
-  );
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   const existingPeople = useMemo(() => {
     const seen = new Set<string>();
@@ -151,56 +148,73 @@ export default function BillsPage() {
       list.push(clean);
     };
     monthlyBills.forEach((b) => push(b.person_name));
+    billPresets.forEach((p) => push(p.person_name));
     transactions.forEach((t) => push(t.person_name));
     titlePresets.forEach((p) => push(p.person_name));
     debts.forEach((d) => push(d.creditor));
     return list;
-  }, [monthlyBills, transactions, titlePresets, debts]);
+  }, [monthlyBills, billPresets, transactions, titlePresets, debts]);
 
-  const billCandidates = useMemo<BillCandidate[]>(() => {
+  const { savedCandidates, historyCandidates, allCandidates } = useMemo(() => {
     const seen = new Set<string>();
-    const list: BillCandidate[] = [];
-    const debtCat = expenseCategories.find((c) => isDebtCategory(c));
+    const saved: BillCandidate[] = [];
+    const history: BillCandidate[] = [];
     const add = (
       rawTitle: string,
       rawAmt: number | null | undefined,
-      rawCat: string | null | undefined,
+      rawDueDay: number | null | undefined,
       rawPerson: string | null | undefined,
-      source: BillCandidate["source"]
+      rawNote: string | null | undefined,
+      isSaved: boolean
     ) => {
       const clean = (rawTitle || "").trim();
       if (!clean) return;
-      const key = clean.toLowerCase();
+      const key = normKey(clean);
       if (seen.has(key)) return;
       seen.add(key);
-      list.push({
+      const item: BillCandidate = {
         title: clean,
         amount: rawAmt && rawAmt > 0 ? roundMoney(rawAmt) : null,
-        category_id: rawCat || "",
+        due_day: rawDueDay ?? null,
         person_name: (rawPerson || "").trim(),
-        source,
-      });
+        note: (rawNote || "").trim(),
+        isSaved,
+      };
+      if (isSaved) saved.push(item);
+      else history.push(item);
     };
 
-    debts.forEach((d) => add(d.name, null, debtCat?.id || "", d.creditor, "debt"));
-    titlePresets
-      .filter((p) => p.type === "expense")
-      .forEach((p) => add(p.title, p.default_amount, p.category_id, p.person_name, "preset"));
-    transactions
-      .filter((t) => t.type === "expense")
-      .forEach((t) => add(t.title, t.amount, t.category_id, t.person_name, "expense"));
+    billPresets.forEach((p) =>
+      add(p.title, p.default_amount, p.due_day, p.person_name, p.note, true)
+    );
+    [...monthlyBills]
+      .sort((a, b) => b.month.localeCompare(a.month))
+      .forEach((b) =>
+        add(
+          b.title,
+          b.amount,
+          b.due_day ?? extractDayFromIso(b.due_date || ""),
+          b.person_name,
+          b.note,
+          false
+        )
+      );
 
-    return list;
-  }, [debts, titlePresets, transactions, expenseCategories]);
+    return {
+      savedCandidates: saved,
+      historyCandidates: history,
+      allCandidates: [...saved, ...history],
+    };
+  }, [billPresets, monthlyBills]);
 
   const monthBills = useMemo(() => {
     return monthlyBills
       .filter((b) => b.month === selectedMonth)
       .sort((a, b) => {
         if (a.is_paid !== b.is_paid) return a.is_paid ? 1 : -1;
-        const da = a.due_day ?? 99;
-        const db = b.due_day ?? 99;
-        if (da !== db) return da - db;
+        const da = resolveBillDueDate(a) || "9999-99-99";
+        const db = resolveBillDueDate(b) || "9999-99-99";
+        if (da !== db) return da.localeCompare(db);
         return a.title.localeCompare(b.title, "th");
       });
   }, [monthlyBills, selectedMonth]);
@@ -209,9 +223,7 @@ export default function BillsPage() {
     const paidBills = monthBills.filter((b) => b.is_paid);
     const unpaidBills = monthBills.filter((b) => !b.is_paid);
     const totalDue = roundMoney(monthBills.reduce((s, b) => s + b.amount, 0));
-    const paidTotal = roundMoney(
-      paidBills.reduce((s, b) => s + (b.paid_amount ?? b.amount), 0)
-    );
+    const paidTotal = roundMoney(paidBills.reduce((s, b) => s + b.amount, 0));
     const remainingTotal = roundMoney(unpaidBills.reduce((s, b) => s + b.amount, 0));
     const pct = totalDue > 0 ? Math.min(100, (paidTotal / totalDue) * 100) : 0;
     return {
@@ -225,13 +237,22 @@ export default function BillsPage() {
     };
   }, [monthBills]);
 
+  const existingKeysInMonth = useMemo(
+    () => new Set(monthBills.map((b) => normKey(b.title))),
+    [monthBills]
+  );
+
+  const importablePresetCount = useMemo(
+    () => billPresets.filter((p) => !existingKeysInMonth.has(normKey(p.title))).length,
+    [billPresets, existingKeysInMonth]
+  );
+
   const copyableRecurringCount = useMemo(() => {
     const prevMonth = shiftMonth(selectedMonth, -1);
-    const existingKeys = new Set(monthBills.map((b) => normKey(b.title)));
     return monthlyBills.filter(
-      (b) => b.month === prevMonth && b.is_recurring && !existingKeys.has(normKey(b.title))
+      (b) => b.month === prevMonth && b.is_recurring && !existingKeysInMonth.has(normKey(b.title))
     ).length;
-  }, [monthlyBills, monthBills, selectedMonth]);
+  }, [monthlyBills, existingKeysInMonth, selectedMonth]);
 
   const visibleBills = useMemo(() => {
     if (filter === "unpaid") return monthBills.filter((b) => !b.is_paid);
@@ -243,10 +264,9 @@ export default function BillsPage() {
     setEditing(null);
     setTitle("");
     setAmount("");
-    setDueDay("");
-    setCategoryId("");
+    setDueDate("");
     setPersonName("");
-    setIsRecurring(true);
+    setSavePreset(true);
     setNote("");
     setModalOpen(true);
   };
@@ -255,19 +275,19 @@ export default function BillsPage() {
     setEditing(bill);
     setTitle(bill.title);
     setAmount(String(bill.amount));
-    setDueDay(bill.due_day ? String(bill.due_day) : "");
-    setCategoryId(bill.category_id || "");
+    setDueDate(resolveBillDueDate(bill) || "");
     setPersonName(bill.person_name || "");
-    setIsRecurring(bill.is_recurring);
+    setSavePreset(bill.is_recurring);
     setNote(bill.note || "");
     setModalOpen(true);
   };
 
   const applyCandidate = (cand: BillCandidate) => {
     setTitle(cand.title);
-    if (cand.amount && !amount) setAmount(String(cand.amount));
-    if (cand.category_id) setCategoryId(cand.category_id);
+    if (cand.amount) setAmount(String(cand.amount));
+    if (cand.due_day) setDueDate(getDueDateISO(selectedMonth, cand.due_day) || "");
     if (cand.person_name && !personName.trim()) setPersonName(cand.person_name);
+    if (cand.note && !note.trim()) setNote(cand.note);
   };
 
   const handleSaveBill = async (e: React.FormEvent) => {
@@ -277,10 +297,8 @@ export default function BillsPage() {
       notify("กรุณากรอกชื่อรายการและจำนวนเงินที่ต้องจ่ายให้ถูกต้อง", "error");
       return;
     }
-    const parsedDay =
-      dueDay.trim() !== "" && Number.isFinite(Number(dueDay))
-        ? Math.min(31, Math.max(1, Math.trunc(Number(dueDay))))
-        : null;
+    const cleanDate = dueDate.trim() || null;
+    const dueDay = cleanDate ? extractDayFromIso(cleanDate) : null;
 
     setSubmitting(true);
     try {
@@ -288,10 +306,11 @@ export default function BillsPage() {
         month: editing?.month || selectedMonth,
         title: title.trim(),
         amount: roundMoney(numAmount),
-        due_day: parsedDay,
-        category_id: categoryId || null,
+        due_day: dueDay,
+        due_date: cleanDate,
         person_name: personName.trim(),
-        is_recurring: isRecurring,
+        is_recurring: savePreset,
+        save_preset: savePreset,
         note: note.trim(),
       };
       if (editing) {
@@ -305,7 +324,11 @@ export default function BillsPage() {
           method: "POST",
           body: JSON.stringify(payload),
         });
-        notify(`เพิ่ม “${payload.title}” (${formatTHB(payload.amount)}) แล้ว`);
+        notify(
+          savePreset
+            ? `เพิ่ม “${payload.title}” และบันทึกไว้ใช้เดือนถัดไปแล้ว`
+            : `เพิ่ม “${payload.title}” (${formatTHB(payload.amount)}) แล้ว`
+        );
       }
       setModalOpen(false);
       await refresh(true);
@@ -316,63 +339,126 @@ export default function BillsPage() {
     }
   };
 
-  const openPayModal = (bill: MonthlyBill) => {
-    setPayTarget(bill);
-    setPaidAmount(String(bill.amount));
-    setPaidDate(getTodayISO());
-    setRecordTx(accounts.length > 0);
-    setPayAccountId(accounts[0]?.id || "");
-  };
-
-  const handleConfirmPay = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!payTarget) return;
-    const num = Number(paidAmount);
-    if (!Number.isFinite(num) || num <= 0) {
-      notify("กรุณาระบุจำนวนเงินมากกว่า 0", "error");
-      return;
-    }
-    setPaySubmitting(true);
-    try {
-      await apiRequest(`/api/bills/${payTarget.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({
-          action: "pay",
-          paid_amount: roundMoney(num),
-          paid_date: paidDate || getTodayISO(),
-          record_transaction: recordTx && Boolean(payAccountId),
-          account_id: recordTx && payAccountId ? payAccountId : null,
-        }),
-      });
-      notify(
-        recordTx && payAccountId
-          ? `จ่าย “${payTarget.title}” ${formatTHB(num)} และบันทึกรายจ่ายแล้ว`
-          : `ทำเครื่องหมายจ่าย “${payTarget.title}” แล้ว`
-      );
-      setPayTarget(null);
-      await refresh(true);
-    } catch (err) {
-      notify(err instanceof Error ? err.message : "อัปเดตสถานะการจ่ายไม่สำเร็จ", "error");
-    } finally {
-      setPaySubmitting(false);
-    }
-  };
-
-  const handleUnpay = async (bill: MonthlyBill) => {
+  // Instant 1-tap standalone toggle (NEVER touches income/expense or account balances)
+  const handleTogglePaid = async (bill: MonthlyBill) => {
+    setTogglingId(bill.id);
     try {
       await apiRequest(`/api/bills/${bill.id}`, {
         method: "PATCH",
-        body: JSON.stringify({ action: "unpay" }),
+        body: JSON.stringify({ action: "toggle", paid_date: getTodayISO() }),
       });
       notify(
-        bill.paid_transaction_id
-          ? "ยกเลิกสถานะจ่ายแล้ว (หากต้องการลบรายจ่ายในหน้าธุรกรรม สามารถลบแยกได้)"
-          : "เปลี่ยนสถานะกลับเป็นยังไม่จ่ายแล้ว",
-        "info"
+        !bill.is_paid
+          ? `ติ๊กจ่าย “${bill.title}” แล้ว (${formatTHB(bill.amount)})`
+          : `เปลี่ยน “${bill.title}” เป็นยังไม่จ่ายแล้ว`,
+        !bill.is_paid ? "success" : "info"
       );
       await refresh(true);
     } catch (err) {
-      notify(err instanceof Error ? err.message : "ยกเลิกสถานะไม่สำเร็จ", "error");
+      notify(err instanceof Error ? err.message : "อัปเดตสถานะไม่สำเร็จ", "error");
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
+  const handleSavePreset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!presetTitle.trim()) return;
+    const rawAmt = presetAmount.trim() !== "" ? Number(presetAmount) : null;
+    if (rawAmt !== null && (!Number.isFinite(rawAmt) || rawAmt <= 0)) {
+      notify("จำนวนเงินเริ่มต้นต้องมากกว่า 0", "error");
+      return;
+    }
+    setPresetSubmitting(true);
+    try {
+      await apiRequest("/api/bill-presets", {
+        method: "POST",
+        body: JSON.stringify({
+          title: presetTitle.trim(),
+          default_amount: rawAmt ? roundMoney(rawAmt) : null,
+          due_day: extractDayFromIso(presetDueDate),
+          person_name: presetPerson.trim(),
+          note: "",
+        }),
+      });
+      notify(`บันทึก “${presetTitle.trim()}” ไว้ใช้เดือนถัดไปแล้ว`);
+      setPresetTitle("");
+      setPresetAmount("");
+      setPresetDueDate("");
+      setPresetPerson("");
+      await refresh(true);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "บันทึกรายการไม่สำเร็จ", "error");
+    } finally {
+      setPresetSubmitting(false);
+    }
+  };
+
+  const handleAddBillFromPreset = async (preset: BillPreset) => {
+    if (!preset.default_amount || preset.default_amount <= 0) {
+      setPresetsOpen(false);
+      setEditing(null);
+      setTitle(preset.title);
+      setAmount("");
+      setDueDate(preset.due_day ? getDueDateISO(selectedMonth, preset.due_day) || "" : "");
+      setPersonName(preset.person_name || "");
+      setSavePreset(true);
+      setNote(preset.note || "");
+      setModalOpen(true);
+      notify(`ดึง “${preset.title}” แล้ว กรุณาระบุจำนวนเงิน`, "info");
+      return;
+    }
+    try {
+      await apiRequest("/api/bills", {
+        method: "POST",
+        body: JSON.stringify({
+          month: selectedMonth,
+          title: preset.title,
+          amount: preset.default_amount,
+          due_day: preset.due_day,
+          due_date: preset.due_day ? getDueDateISO(selectedMonth, preset.due_day) : null,
+          person_name: preset.person_name || "",
+          is_recurring: true,
+          save_preset: false,
+          note: preset.note || "",
+        }),
+      });
+      notify(`เพิ่ม “${preset.title}” ลง${formatThaiMonth(selectedMonth, "short")} แล้ว`);
+      await refresh(true);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "เพิ่มรายการไม่สำเร็จ", "error");
+    }
+  };
+
+  const handleImportAllPresets = async () => {
+    setBulkBusy(true);
+    try {
+      const res = await apiRequest<{ count: number }>("/api/bills/import-presets", {
+        method: "POST",
+        body: JSON.stringify({ month: selectedMonth }),
+      });
+      notify(`เพิ่มรายการที่บันทึกไว้ลงเดือนนี้แล้ว ${res.count} รายการ`);
+      await refresh(true);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "ดึงรายการที่บันทึกไว้ไม่สำเร็จ", "error");
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleCopyRecurring = async () => {
+    setBulkBusy(true);
+    try {
+      const res = await apiRequest<{ count: number }>("/api/bills/copy-recurring", {
+        method: "POST",
+        body: JSON.stringify({ month: selectedMonth }),
+      });
+      notify(`ดึงรายการจากเดือนก่อนมาเพิ่มแล้ว ${res.count} รายการ`);
+      await refresh(true);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "ดึงรายการจากเดือนก่อนไม่สำเร็จ", "error");
+    } finally {
+      setBulkBusy(false);
     }
   };
 
@@ -391,26 +477,25 @@ export default function BillsPage() {
     }
   };
 
-  const handleCopyRecurring = async () => {
-    setCopying(true);
+  const handleDeletePreset = async () => {
+    if (!deletePresetTarget) return;
+    setDeleting(true);
     try {
-      const res = await apiRequest<{ count: number }>("/api/bills/copy-recurring", {
-        method: "POST",
-        body: JSON.stringify({ month: selectedMonth }),
-      });
-      notify(`ดึงรายการประจำจากเดือนก่อนมาเพิ่มแล้ว ${res.count} รายการ`);
+      await apiRequest(`/api/bill-presets/${deletePresetTarget.id}`, { method: "DELETE" });
+      notify("ลบรายการที่บันทึกไว้เรียบร้อยแล้ว");
+      setDeletePresetTarget(null);
       await refresh(true);
     } catch (err) {
-      notify(err instanceof Error ? err.message : "ดึงรายการประจำไม่สำเร็จ", "error");
+      notify(err instanceof Error ? err.message : "ลบรายการที่บันทึกไว้ไม่สำเร็จ", "error");
     } finally {
-      setCopying(false);
+      setDeleting(false);
     }
   };
 
   return (
     <AppShell
       title="รายการที่ต้องจ่ายเดือนนี้"
-      subtitle={`ติดตามบิลและค่าใช้จ่ายประจำเดือน${formatThaiMonth(selectedMonth)}`}
+      subtitle={`เช็กลิสต์ประจำเดือน${formatThaiMonth(selectedMonth)} (แยกอิสระจากรายรับ–รายจ่าย)`}
       headerAction={
         <button
           type="button"
@@ -423,7 +508,7 @@ export default function BillsPage() {
       }
     >
       <div className="space-y-5">
-        {/* Month Switcher */}
+        {/* Month Switcher & Saved Templates Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="inline-flex items-center gap-1 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-1">
             <button
@@ -447,7 +532,7 @@ export default function BillsPage() {
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {selectedMonth !== currentMonth && (
               <button
                 type="button"
@@ -457,15 +542,34 @@ export default function BillsPage() {
                 กลับเดือนนี้
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setPresetsOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold"
+            >
+              <Bookmark className="w-3.5 h-3.5 text-indigo-600" />
+              รายการที่บันทึกไว้ ({billPresets.length})
+            </button>
+            {importablePresetCount > 0 && (
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={handleImportAllPresets}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-xs font-semibold disabled:opacity-60"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                ดึงรายการที่บันทึกไว้ (+{importablePresetCount})
+              </button>
+            )}
             {copyableRecurringCount > 0 && (
               <button
                 type="button"
-                disabled={copying}
+                disabled={bulkBusy}
                 onClick={handleCopyRecurring}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-xs font-semibold disabled:opacity-60"
               >
                 <Copy className="w-3.5 h-3.5" />
-                {copying ? "กำลังดึง..." : `ดึงบิลประจำเดือนก่อน (+${copyableRecurringCount})`}
+                ดึงจากเดือนก่อน (+{copyableRecurringCount})
               </button>
             )}
           </div>
@@ -483,11 +587,14 @@ export default function BillsPage() {
               <p className="text-3xl sm:text-4xl font-bold tabular-nums mt-1">
                 {formatTHB(summary.remainingTotal)}
               </p>
+              <p className="text-[11px] text-indigo-100/90 mt-1">
+                เช็กลิสต์เพื่อจำและตรวจสอบยอดจ่ายประจำเดือน (แยกอิสระจากรายรับ–รายจ่ายและยอดบัญชี)
+              </p>
             </div>
             <button
               type="button"
               onClick={openCreateModal}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white/20 hover:bg-white/30 text-xs font-semibold self-start sm:self-auto"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white/20 hover:bg-white/30 text-xs font-semibold self-start sm:self-auto shrink-0"
             >
               <Plus className="w-4 h-4" />
               เพิ่มรายการที่ต้องจ่าย
@@ -496,7 +603,9 @@ export default function BillsPage() {
 
           <div className="mt-4">
             <div className="flex items-center justify-between text-xs text-indigo-100 mb-1.5">
-              <span>ความคืบหน้าการจ่ายเดือนนี้</span>
+              <span>
+                ความคืบหน้าการจ่ายเดือนนี้ ({summary.paidCount}/{summary.totalCount} รายการ)
+              </span>
               <span className="font-bold tabular-nums">{summary.pct.toFixed(1)}%</span>
             </div>
             <div className="h-2.5 rounded-full bg-white/20 overflow-hidden">
@@ -555,7 +664,7 @@ export default function BillsPage() {
           </div>
         )}
 
-        {/* Bill List */}
+        {/* Bill Checklist Cards */}
         {visibleBills.length === 0 ? (
           <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-10 text-center">
             <CalendarClock className="w-10 h-10 mx-auto text-indigo-500/70 mb-2" />
@@ -565,8 +674,7 @@ export default function BillsPage() {
                 : "ไม่มีรายการในหมวดนี้"}
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
-              เพิ่มรายการบิลและค่าใช้จ่ายประจำเดือน เช่น ค่าเช่า ค่าไฟ ค่าเน็ต ผ่อนชำระ
-              พร้อมยอดเงินที่ต้องจ่าย
+              บันทึกรายการที่ต้องจ่ายและยอดเงินไว้เช็กความครบถ้วน โดยไม่กระทบกับรายรับ–รายจ่ายของคุณ
             </p>
             <div className="flex flex-wrap justify-center gap-2">
               <button
@@ -576,14 +684,24 @@ export default function BillsPage() {
               >
                 + เพิ่มรายการที่ต้องจ่าย
               </button>
+              {importablePresetCount > 0 && (
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={handleImportAllPresets}
+                  className="px-4 py-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-xs font-semibold"
+                >
+                  ดึงรายการที่บันทึกไว้ (+{importablePresetCount})
+                </button>
+              )}
               {copyableRecurringCount > 0 && (
                 <button
                   type="button"
-                  disabled={copying}
+                  disabled={bulkBusy}
                   onClick={handleCopyRecurring}
                   className="px-4 py-2.5 rounded-xl bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 text-xs font-semibold"
                 >
-                  ดึงบิลประจำเดือนก่อน (+{copyableRecurringCount})
+                  ดึงจากเดือนก่อน (+{copyableRecurringCount})
                 </button>
               )}
             </div>
@@ -591,28 +709,32 @@ export default function BillsPage() {
         ) : (
           <div className="space-y-3">
             {visibleBills.map((bill) => {
-              const cat = bill.category_id ? categoryMap.get(bill.category_id) : null;
               const due = getDueBadge(bill);
-              const paidAcc = bill.paid_account_id ? accountMap.get(bill.paid_account_id) : null;
+              const busy = togglingId === bill.id;
               return (
                 <div
                   key={bill.id}
                   className={`rounded-3xl bg-white dark:bg-slate-900 border ${
                     bill.is_paid
-                      ? "border-emerald-200 dark:border-emerald-800/70"
+                      ? "border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/20 dark:bg-emerald-950/10"
                       : "border-slate-200/80 dark:border-slate-800"
                   } p-4 sm:p-5`}
                 >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="flex items-start gap-3 min-w-0">
-                      <span
-                        className="w-10 h-10 rounded-2xl flex items-center justify-center text-white text-sm font-bold shrink-0 mt-0.5"
-                        style={{
-                          background: bill.is_paid ? "#059669" : cat?.color || "#4F46E5",
-                        }}
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleTogglePaid(bill)}
+                        aria-label={bill.is_paid ? "ยกเลิกสถานะจ่ายแล้ว" : "ติ๊กว่าจ่ายแล้ว"}
+                        className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 mt-0.5 transition-colors disabled:opacity-60 ${
+                          bill.is_paid
+                            ? "bg-emerald-600 text-white shadow-sm"
+                            : "border-2 border-slate-300 dark:border-slate-600 text-transparent hover:border-emerald-500"
+                        }`}
                       >
-                        {bill.is_paid ? <Check className="w-5 h-5" /> : (cat?.name || "บ")[0]}
-                      </span>
+                        <Check className="w-5 h-5" />
+                      </button>
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <h3
@@ -626,28 +748,20 @@ export default function BillsPage() {
                           </h3>
                           {bill.is_recurring && (
                             <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold">
-                              ประจำทุกเดือน
-                            </span>
-                          )}
-                          {cat && (
-                            <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-medium">
-                              {cat.name}
+                              ใช้ซ้ำรายเดือน
                             </span>
                           )}
                         </div>
 
                         <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
-                          <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${due.cls}`}>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${due.cls}`}
+                          >
                             {due.label}
                           </span>
                           {bill.person_name && (
                             <span className="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[11px] font-medium">
                               จ่ายให้: {bill.person_name}
-                            </span>
-                          )}
-                          {paidAcc && (
-                            <span className="text-[11px] text-slate-400">
-                              หักจาก {paidAcc.name}
                             </span>
                           )}
                         </div>
@@ -672,35 +786,31 @@ export default function BillsPage() {
                         >
                           {formatTHB(bill.amount)}
                         </p>
-                        {bill.is_paid &&
-                          bill.paid_amount != null &&
-                          Math.abs(bill.paid_amount - bill.amount) > 0.009 && (
-                            <p className="text-[11px] text-emerald-600 dark:text-emerald-400 tabular-nums">
-                              จ่ายจริง {formatTHB(bill.paid_amount)}
-                            </p>
-                          )}
                       </div>
 
                       <div className="flex items-center gap-1.5">
-                        {bill.is_paid ? (
-                          <button
-                            type="button"
-                            onClick={() => handleUnpay(bill)}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
-                          >
-                            <RotateCcw className="w-3.5 h-3.5" />
-                            ยกเลิกจ่าย
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => openPayModal(bill)}
-                            className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm"
-                          >
-                            <Check className="w-3.5 h-3.5" />
-                            จ่ายแล้ว
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleTogglePaid(bill)}
+                          className={`inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors disabled:opacity-60 ${
+                            bill.is_paid
+                              ? "border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                              : "bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
+                          }`}
+                        >
+                          {bill.is_paid ? (
+                            <>
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              ยกเลิกติ๊ก
+                            </>
+                          ) : (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              จ่ายแล้ว
+                            </>
+                          )}
+                        </button>
                         <button
                           type="button"
                           onClick={() => openEditModal(bill)}
@@ -756,9 +866,19 @@ export default function BillsPage() {
 
             <form onSubmit={handleSaveBill} className="space-y-3.5">
               <div>
-                <label className="block text-xs font-semibold mb-1">
-                  ชื่อรายการที่ต้องจ่าย *
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-xs font-semibold">ชื่อรายการที่ต้องจ่าย *</label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModalOpen(false);
+                      setPresetsOpen(true);
+                    }}
+                    className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                  >
+                    จัดการรายการที่บันทึกไว้ ({savedCandidates.length})
+                  </button>
+                </div>
                 <div className="flex gap-1.5">
                   <input
                     required
@@ -766,47 +886,65 @@ export default function BillsPage() {
                     list="bill-candidate-list"
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    placeholder="เช่น ค่าเช่าห้อง, ค่าไฟ, ค่าเน็ต, ผ่อนรถ"
+                    placeholder="พิมพ์เอง หรือเลือกจากที่บันทึกไว้"
                     className="flex-1 min-w-0 min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
                   />
                   <datalist id="bill-candidate-list">
-                    {billCandidates.map((c) => (
+                    {allCandidates.map((c) => (
                       <option key={c.title} value={c.title} />
                     ))}
                   </datalist>
-                  {billCandidates.length > 0 && (
+                  {allCandidates.length > 0 && (
                     <select
-                      aria-label="เลือกจากรายการที่มีอยู่แล้ว"
+                      aria-label="เลือกชื่อรายการที่บันทึกไว้"
                       value=""
                       onChange={(e) => {
                         const idx = Number(e.target.value);
-                        if (!Number.isNaN(idx) && billCandidates[idx]) {
-                          applyCandidate(billCandidates[idx]);
+                        if (!Number.isNaN(idx) && allCandidates[idx]) {
+                          applyCandidate(allCandidates[idx]);
                         }
                       }}
-                      className="max-w-[144px] min-h-[44px] px-2 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 text-xs font-semibold shrink-0"
+                      className="max-w-[144px] min-h-[44px] px-2 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-xs font-semibold shrink-0"
                     >
-                      <option value="">เลือกเดิม ({billCandidates.length})</option>
-                      {billCandidates.map((c, idx) => (
-                        <option key={`${c.source}-${c.title}`} value={idx}>
-                          {c.title}
-                          {c.amount ? ` (${formatTHB(c.amount)})` : ""}
-                        </option>
-                      ))}
+                      <option value="">เลือกเดิม ({allCandidates.length})</option>
+                      {savedCandidates.length > 0 && (
+                        <optgroup label="รายการที่บันทึกไว้ใช้ซ้ำ">
+                          {savedCandidates.map((c, i) => (
+                            <option key={`saved-${c.title}`} value={i}>
+                              {c.title}
+                              {c.amount ? ` (${formatTHB(c.amount)})` : ""}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {historyCandidates.length > 0 && (
+                        <optgroup label="เคยเพิ่มในเดือนอื่น">
+                          {historyCandidates.map((c, j) => (
+                            <option key={`hist-${c.title}`} value={savedCandidates.length + j}>
+                              {c.title}
+                              {c.amount ? ` (${formatTHB(c.amount)})` : ""}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
                     </select>
                   )}
                 </div>
-                {billCandidates.length > 0 && (
+                {allCandidates.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 mt-2">
-                    {billCandidates.slice(0, 6).map((c) => (
+                    {allCandidates.slice(0, 8).map((c) => (
                       <button
-                        key={`chip-${c.source}-${c.title}`}
+                        key={`chip-${c.title}`}
                         type="button"
                         onClick={() => applyCandidate(c)}
-                        className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-medium"
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${
+                          c.isSaved
+                            ? "bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300"
+                            : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200"
+                        }`}
                       >
                         {c.title}
-                        {c.source === "debt" ? " (หนี้)" : ""}
+                        {c.isSaved ? " ★" : ""}
                       </button>
                     ))}
                   </div>
@@ -831,49 +969,14 @@ export default function BillsPage() {
                   />
                 </div>
                 <div className="min-w-0">
-                  <label className="block text-xs font-semibold mb-1">
-                    ครบกำหนดวันที่ (1–31)
-                  </label>
+                  <label className="block text-xs font-semibold mb-1">วันครบกำหนด</label>
                   <input
-                    type="number"
-                    inputMode="numeric"
-                    min="1"
-                    max="31"
-                    value={dueDay}
-                    onChange={(e) => setDueDay(e.target.value)}
-                    placeholder="เช่น 25"
-                    className="w-full min-w-0 h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm tabular-nums"
+                    type="date"
+                    value={dueDate}
+                    onChange={(e) => setDueDate(e.target.value)}
+                    className="block w-full max-w-full min-w-0 h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs appearance-none"
                   />
                 </div>
-              </div>
-
-              <div className="flex flex-wrap gap-1.5">
-                {[1, 5, 10, 15, 25, 31].map((day) => (
-                  <button
-                    key={day}
-                    type="button"
-                    onClick={() => setDueDay(String(day))}
-                    className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold"
-                  >
-                    วันที่ {day === 31 ? "สิ้นเดือน" : day}
-                  </button>
-                ))}
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold mb-1">หมวดหมู่รายจ่าย</label>
-                <select
-                  value={categoryId}
-                  onChange={(e) => setCategoryId(e.target.value)}
-                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
-                >
-                  <option value="">ไม่ระบุหมวดหมู่</option>
-                  {expenseCategories.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
               </div>
 
               <div>
@@ -914,17 +1017,17 @@ export default function BillsPage() {
                 </div>
               </div>
 
-              <label className="flex items-center gap-2.5 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 cursor-pointer">
+              <label className="flex items-center gap-2.5 p-3 rounded-2xl bg-indigo-50/60 dark:bg-indigo-500/10 border border-indigo-200/70 dark:border-indigo-800 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={isRecurring}
-                  onChange={(e) => setIsRecurring(e.target.checked)}
+                  checked={savePreset}
+                  onChange={(e) => setSavePreset(e.target.checked)}
                   className="w-4 h-4 rounded accent-indigo-600"
                 />
                 <div>
-                  <p className="text-xs font-semibold">เป็นรายการจ่ายประจำทุกเดือน</p>
-                  <p className="text-[11px] text-slate-400">
-                    สามารถกดดึงไปใช้ต่อในเดือนถัดไปได้ในคลิกเดียว
+                  <p className="text-xs font-semibold">บันทึกรายการนี้ไว้ใช้เดือนถัดไป</p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    เก็บชื่อ ยอดเงิน และวันที่ครบกำหนดไว้เลือกใช้ซ้ำในเดือนหน้าได้ทันที
                   </p>
                 </div>
               </label>
@@ -956,122 +1059,173 @@ export default function BillsPage() {
         </div>
       )}
 
-      {/* Pay Bill Modal */}
-      {payTarget && (
+      {/* Saved Bill Presets Manager Modal */}
+      {presetsOpen && (
         <div
           role="dialog"
           aria-modal="true"
-          onClick={() => setPayTarget(null)}
+          onClick={() => setPresetsOpen(false)}
           className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl"
+            className="w-full sm:max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl max-h-[90dvh] overflow-y-auto space-y-4"
           >
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-bold text-slate-900 dark:text-white truncate">
-                ยืนยันการจ่าย • {payTarget.title}
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                รายการที่ต้องจ่าย (บันทึกไว้ใช้ซ้ำ)
               </h3>
               <button
                 type="button"
-                onClick={() => setPayTarget(null)}
+                onClick={() => setPresetsOpen(false)}
                 className="p-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleConfirmPay} className="space-y-3.5">
-              <div className="rounded-2xl bg-slate-50 dark:bg-slate-800 p-3 flex items-center justify-between text-xs">
-                <span className="text-slate-500">ยอดที่ตั้งไว้</span>
-                <span className="font-bold text-rose-600 dark:text-rose-400 tabular-nums">
-                  {formatTHB(payTarget.amount)}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
+            <form
+              onSubmit={handleSavePreset}
+              className="rounded-2xl bg-slate-50 dark:bg-slate-800/70 p-3.5 space-y-2.5"
+            >
+              <p className="text-xs font-bold">เพิ่มรายการเก็บไว้ใช้เดือนถัดไป</p>
+              <input
+                required
+                maxLength={120}
+                value={presetTitle}
+                onChange={(e) => setPresetTitle(e.target.value)}
+                placeholder="ชื่อรายการ เช่น ค่าเช่า, ค่าไฟ, ค่าเน็ต"
+                className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+              />
+              <div className="grid grid-cols-2 gap-2">
                 <div className="min-w-0">
-                  <label className="block text-xs font-semibold mb-1">
-                    ยอดที่จ่ายจริง (บาท) *
-                  </label>
                   <input
                     type="number"
                     inputMode="decimal"
                     step="0.01"
                     min="0.01"
-                    required
-                    value={paidAmount}
-                    onChange={(e) => setPaidAmount(e.target.value)}
-                    className="w-full min-w-0 h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base font-bold tabular-nums"
+                    value={presetAmount}
+                    onChange={(e) => setPresetAmount(e.target.value)}
+                    placeholder="ยอดเริ่มต้น (ไม่บังคับ)"
+                    className="w-full min-w-0 h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs tabular-nums"
                   />
                 </div>
                 <div className="min-w-0">
-                  <label className="block text-xs font-semibold mb-1">วันที่จ่าย *</label>
                   <input
                     type="date"
-                    required
-                    value={paidDate}
-                    onChange={(e) => setPaidDate(e.target.value)}
-                    className="block w-full max-w-full min-w-0 h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs appearance-none"
+                    aria-label="เลือกวันครบกำหนด"
+                    value={presetDueDate}
+                    onChange={(e) => setPresetDueDate(e.target.value)}
+                    className="block w-full max-w-full min-w-0 h-[42px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs appearance-none"
                   />
                 </div>
               </div>
-
-              {accounts.length > 0 ? (
-                <>
-                  <label className="flex items-start gap-2.5 p-3 rounded-2xl bg-emerald-50/70 dark:bg-emerald-500/10 border border-emerald-200/80 dark:border-emerald-800 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={recordTx}
-                      onChange={(e) => setRecordTx(e.target.checked)}
-                      className="w-4 h-4 mt-0.5 rounded accent-emerald-600"
-                    />
-                    <div>
-                      <p className="text-xs font-semibold text-emerald-800 dark:text-emerald-200">
-                        บันทึกลงรายการรายจ่าย & หักยอดบัญชีอัตโนมัติ
-                      </p>
-                      <p className="text-[11px] text-emerald-700/80 dark:text-emerald-300/80">
-                        นำติ๊กออกได้ หากคุณบันทึกรายจ่ายนี้ไว้ในหน้าธุรกรรมแล้ว
-                      </p>
-                    </div>
-                  </label>
-
-                  {recordTx && (
-                    <div>
-                      <label className="block text-xs font-semibold mb-1">หักเงินจากบัญชี</label>
-                      <select
-                        value={payAccountId}
-                        onChange={(e) => setPayAccountId(e.target.value)}
-                        className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
-                      >
-                        {accounts.map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.name} ({formatTHB(a.balance)})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <p className="text-xs text-slate-400">
-                  ยังไม่มีบัญชีในระบบ จะทำเครื่องหมายว่าจ่ายแล้วโดยไม่หักยอดบัญชี
-                </p>
-              )}
-
+              <div className="flex gap-1.5">
+                <input
+                  maxLength={100}
+                  value={presetPerson}
+                  onChange={(e) => setPresetPerson(e.target.value)}
+                  placeholder="ผู้รับเงิน (ไม่บังคับ)"
+                  className="flex-1 min-w-0 min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                />
+                {existingPeople.length > 0 && (
+                  <select
+                    aria-label="เลือกผู้รับเงินเดิม"
+                    value=""
+                    onChange={(e) => {
+                      if (e.target.value) setPresetPerson(e.target.value);
+                    }}
+                    className="max-w-[120px] min-h-[40px] px-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-semibold shrink-0"
+                  >
+                    <option value="">เลือกเดิม ({existingPeople.length})</option>
+                    {existingPeople.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
               <button
                 type="submit"
-                disabled={paySubmitting}
-                className="w-full min-h-[46px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold disabled:opacity-60"
+                disabled={presetSubmitting}
+                className="w-full min-h-[42px] rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-60"
               >
-                {paySubmitting ? "กำลังบันทึก..." : "ยืนยันว่าจ่ายแล้ว"}
+                {presetSubmitting ? "กำลังบันทึก..." : "+ บันทึกเก็บไว้ใช้ซ้ำ"}
               </button>
             </form>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-bold">รายการที่บันทึกไว้ ({billPresets.length})</p>
+                {importablePresetCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={async () => {
+                      await handleImportAllPresets();
+                      setPresetsOpen(false);
+                    }}
+                    className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400"
+                  >
+                    เพิ่มทั้งหมดลง {formatThaiMonth(selectedMonth, "short")}
+                  </button>
+                )}
+              </div>
+
+              {billPresets.length === 0 ? (
+                <p className="text-xs text-slate-400 text-center py-4">ยังไม่มีรายการที่บันทึกไว้</p>
+              ) : (
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[260px] overflow-y-auto">
+                  {billPresets.map((p) => {
+                    const inMonth = existingKeysInMonth.has(normKey(p.title));
+                    return (
+                      <div key={p.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
+                        <div className="min-w-0">
+                          <p className="font-semibold truncate">{p.title}</p>
+                          <p className="text-[11px] text-slate-400 truncate">
+                            {[
+                              p.default_amount ? formatTHB(p.default_amount) : "",
+                              p.due_day ? `ทุกวันที่ ${p.due_day}` : "",
+                              p.person_name || "",
+                            ]
+                              .filter(Boolean)
+                              .join(" • ") || "เก็บชื่อไว้ใช้ซ้ำ"}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {inMonth ? (
+                            <span className="px-2 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold">
+                              มีในเดือนนี้แล้ว
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleAddBillFromPreset(p)}
+                              className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-semibold"
+                            >
+                              + ใส่เดือนนี้
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setDeletePresetTarget(p)}
+                            className="px-2 py-1 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/15 font-semibold"
+                          >
+                            ลบ
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
 
-      {/* Custom Delete Confirmation Popup */}
+      {/* Custom Delete Confirmation Popups */}
       <ConfirmDeleteModal
         open={Boolean(deleteTarget)}
         title={deleteTarget ? `ยืนยันการลบรายการ “${deleteTarget.title}”?` : ""}
@@ -1083,15 +1237,24 @@ export default function BillsPage() {
               )}) ต้องการลบรายการนี้ใช่หรือไม่?`
             : ""
         }
-        warning={
-          deleteTarget?.paid_transaction_id
-            ? "รายจ่ายที่บันทึกไว้ในหน้าธุรกรรมจะยังคงอยู่ตามปกติ"
-            : undefined
-        }
         confirmLabel="ลบรายการ"
         loading={deleting}
         onCancel={() => setDeleteTarget(null)}
         onConfirm={handleDeleteBill}
+      />
+
+      <ConfirmDeleteModal
+        open={Boolean(deletePresetTarget)}
+        title={
+          deletePresetTarget
+            ? `ยืนยันการลบรายการที่บันทึกไว้ “${deletePresetTarget.title}”?`
+            : ""
+        }
+        description="รายการที่เพิ่มไว้ในเดือนต่าง ๆ จะยังคงอยู่ตามปกติ"
+        confirmLabel="ลบรายการที่บันทึกไว้"
+        loading={deleting}
+        onCancel={() => setDeletePresetTarget(null)}
+        onConfirm={handleDeletePreset}
       />
     </AppShell>
   );

@@ -345,7 +345,7 @@ export default function DashboardPage() {
           </div>
         </section>
 
-        {/* Monthly Bills Summary Widget */}
+        {/* Monthly Bills Summary Widget (Standalone Checklist) */}
         <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -359,8 +359,8 @@ export default function DashboardPage() {
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 {monthBillsSummary.bills.length === 0
-                  ? "วางแผนบิลและค่าใช้จ่ายประจำเดือนนี้ไว้ล่วงหน้า"
-                  : `จ่ายแล้ว ${monthBillsSummary.paid.length}/${monthBillsSummary.bills.length} รายการ`}
+                  ? "เช็กลิสต์บิลที่ต้องจ่ายในเดือนนี้ (แยกอิสระจากรายรับ–รายจ่าย)"
+                  : `เช็กจ่ายแล้ว ${monthBillsSummary.paid.length}/${monthBillsSummary.bills.length} รายการ (ไม่หักยอดบัญชี)`}
               </p>
             </div>
             <Link
@@ -413,49 +413,43 @@ export default function DashboardPage() {
               </div>
               {monthBillsSummary.unpaid.length > 0 ? (
                 <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {monthBillsSummary.unpaid.slice(0, 4).map((b) => {
-                    const cat = b.category_id ? categoryMap.get(b.category_id) : null;
-                    return (
-                      <div key={b.id} className="py-2.5 flex items-center justify-between gap-2.5">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span
-                              className="w-2.5 h-2.5 rounded-full shrink-0"
-                              style={{ background: cat?.color || "#6366F1" }}
-                            />
-                            <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white truncate">
-                              {b.title}
-                            </p>
-                            {b.due_day && (
-                              <span className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 text-[10px] font-semibold">
-                                วันที่ {b.due_day}
-                              </span>
-                            )}
-                          </div>
-                          {b.person_name && (
-                            <p className="text-[11px] text-slate-400 mt-0.5 truncate">
-                              จ่ายให้: {b.person_name}
-                            </p>
+                  {monthBillsSummary.unpaid.slice(0, 4).map((b) => (
+                    <div key={b.id} className="py-2.5 flex items-center justify-between gap-2.5">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="w-2.5 h-2.5 rounded-full bg-indigo-500 shrink-0" />
+                          <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white truncate">
+                            {b.title}
+                          </p>
+                          {(b.due_date || b.due_day) && (
+                            <span className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 text-[10px] font-semibold">
+                              {b.due_date ? formatThaiDate(b.due_date) : `วันที่ ${b.due_day}`}
+                            </span>
                           )}
                         </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-xs sm:text-sm font-bold tabular-nums text-rose-600 dark:text-rose-400">
-                            {formatTHB(b.amount)}
-                          </span>
-                          <Link
-                            href="/bills"
-                            className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold"
-                          >
-                            จ่ายแล้ว
-                          </Link>
-                        </div>
+                        {b.person_name && (
+                          <p className="text-[11px] text-slate-400 mt-0.5 truncate">
+                            จ่ายให้: {b.person_name}
+                          </p>
+                        )}
                       </div>
-                    );
-                  })}
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-xs sm:text-sm font-bold tabular-nums text-rose-600 dark:text-rose-400">
+                          {formatTHB(b.amount)}
+                        </span>
+                        <Link
+                          href="/bills"
+                          className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold"
+                        >
+                          ✓ เช็กจ่าย
+                        </Link>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               ) : (
                 <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 text-center py-1">
-                  จ่ายครบทุกรายการในเดือนนี้เรียบร้อยแล้ว!
+                  เช็กจ่ายครบทุกรายการในเดือนนี้เรียบร้อยแล้ว!
                 </p>
               )}
             </>

@@ -172,13 +172,14 @@ export function getSqliteDb(): DatabaseSync {
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       month TEXT NOT NULL,
       title TEXT NOT NULL,
-      amount REAL NOT NULL CHECK (amount > 0),
+      amount REAL NOT NULL CHECK (amount >= 0),
       due_day INTEGER CHECK (due_day IS NULL OR (due_day >= 1 AND due_day <= 31)),
+      due_date TEXT,
       category_id TEXT REFERENCES categories(id) ON DELETE SET NULL,
       person_name TEXT NOT NULL DEFAULT '',
       is_recurring INTEGER NOT NULL DEFAULT 1,
       is_paid INTEGER NOT NULL DEFAULT 0,
-      paid_amount REAL CHECK (paid_amount IS NULL OR paid_amount > 0),
+      paid_amount REAL CHECK (paid_amount IS NULL OR paid_amount >= 0),
       paid_date TEXT,
       paid_account_id TEXT REFERENCES accounts(id) ON DELETE SET NULL,
       paid_transaction_id TEXT REFERENCES transactions(id) ON DELETE SET NULL,
@@ -189,12 +190,31 @@ export function getSqliteDb(): DatabaseSync {
 
     CREATE INDEX IF NOT EXISTS idx_monthly_bills_user_month
       ON monthly_bills(user_id, month, is_paid, due_day);
+
+    CREATE TABLE IF NOT EXISTS bill_presets (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      default_amount REAL CHECK (default_amount IS NULL OR default_amount > 0),
+      due_day INTEGER CHECK (due_day IS NULL OR (due_day >= 1 AND due_day <= 31)),
+      person_name TEXT NOT NULL DEFAULT '',
+      note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE (user_id, title)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_bill_presets_user
+      ON bill_presets(user_id, created_at DESC);
   `);
 
-  // Safe migration for existing SQLite databases created before person_name existed
+  // Safe migration for existing SQLite databases created before person_name or due_date existed
   const txCols = db.prepare("PRAGMA table_info(transactions)").all() as Array<{ name: string }>;
   if (!txCols.some((c) => c.name === "person_name")) {
     db.exec("ALTER TABLE transactions ADD COLUMN person_name TEXT NOT NULL DEFAULT '';");
+  }
+  const billCols = db.prepare("PRAGMA table_info(monthly_bills)").all() as Array<{ name: string }>;
+  if (!billCols.some((c) => c.name === "due_date")) {
+    db.exec("ALTER TABLE monthly_bills ADD COLUMN due_date TEXT;");
   }
 
   dbInstance = db;
