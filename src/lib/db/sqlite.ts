@@ -205,6 +205,12 @@ export function getSqliteDb(): DatabaseSync {
 
     CREATE INDEX IF NOT EXISTS idx_bill_presets_user
       ON bill_presets(user_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 
   // Safe migration for existing SQLite databases created before person_name or due_date existed

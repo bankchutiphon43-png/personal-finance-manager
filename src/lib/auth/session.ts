@@ -10,7 +10,7 @@ import type { ThemePreference, UserProfile } from "@/types/finance";
 export const SESSION_COOKIE_NAME = "pfm_session";
 const SESSION_MAX_AGE_SEC = 60 * 60 * 24 * 30; // 30 days
 
-function getLocalSecret(): string {
+export function getLocalSecret(): string {
   if (process.env.LOCAL_AUTH_SECRET) return process.env.LOCAL_AUTH_SECRET;
   const secretPath = path.join(process.cwd(), "data", ".auth_secret");
   fs.mkdirSync(path.dirname(secretPath), { recursive: true });
@@ -22,13 +22,13 @@ function getLocalSecret(): string {
   return generated;
 }
 
-function hashPassword(password: string): string {
+export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString("hex");
   const derived = crypto.scryptSync(password, salt, 64).toString("hex");
   return `${salt}:${derived}`;
 }
 
-function verifyPassword(password: string, stored: string): boolean {
+export function verifyPassword(password: string, stored: string): boolean {
   const [salt, expectedHex] = stored.split(":");
   if (!salt || !expectedHex) return false;
   const derived = crypto.scryptSync(password, salt, 64);
@@ -321,4 +321,48 @@ export async function updateProfile(
     )
     .get(userId) as unknown as UserProfile;
   return updated;
+}
+
+export async function changeOwnPassword(
+  user: UserProfile,
+  currentPassword: string,
+  newPassword: string
+): Promise<void> {
+  if (newPassword.length < 6) {
+    throw new Error("รหัสผ่านใหม่ต้องมีอย่างน้อย 6 ตัวอักษร");
+  }
+
+  if (isSupabaseConfigured()) {
+    const supabase = await createSupabaseServerClient();
+    const { error: signInErr } = await supabase.auth.signInWithPassword({
+      email: user.email,
+      password: currentPassword,
+    });
+    if (signInErr) {
+      throw new Error("รหัสผ่านปัจจุบันไม่ถูกต้อง");
+    }
+    const { error: updateErr } = await supabase.auth.updateUser({
+      password: newPassword,
+    });
+    if (updateErr) {
+      throw new Error(updateErr.message || "ไม่สามารถเปลี่ยนรหัสผ่านได้");
+    }
+    return;
+  }
+
+  const db = getSqliteDb();
+  const row = db
+    .prepare("SELECT password_hash FROM users WHERE id = ?")
+    .get(user.id) as { password_hash: string } | undefined;
+
+  if (!row || !verifyPassword(currentPassword, row.password_hash)) {
+    throw new Error("รหัสผ่านปัจจุบันไม่ถูกต้อง");
+  }
+
+  const now = new Date().toISOString();
+  db.prepare("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?").run(
+    hashPassword(newPassword),
+    now,
+    user.id
+  );
 }

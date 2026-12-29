@@ -179,7 +179,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
 
   const refresh = useCallback(
     async (silent = false) => {
-      if (pathname === "/auth") {
+      if (pathname === "/auth" || pathname === "/admin") {
         setLoading(false);
         return;
       }

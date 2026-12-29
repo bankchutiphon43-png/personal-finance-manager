@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 
-const PUBLIC_PATHS = ["/auth", "/api/auth", "/manifest.json", "/sw.js", "/icons"];
+const PUBLIC_PATHS = ["/auth", "/api/auth", "/admin", "/api/admin", "/manifest.json", "/sw.js", "/icons"];
 
 function isPublicPath(pathname: string): boolean {
   return PUBLIC_PATHS.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
