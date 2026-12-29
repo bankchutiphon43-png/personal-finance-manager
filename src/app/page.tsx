@@ -36,6 +36,7 @@ import {
   percentChange,
   shiftMonth,
 } from "@/lib/format";
+import { getMonthBillsWithSync } from "@/lib/bill-sync";
 
 function DeltaBadge({
   current,
@@ -87,20 +88,23 @@ export default function DashboardPage() {
   const prevMonth = shiftMonth(currentMonth, -1);
 
   const monthBillsSummary = useMemo(() => {
-    const bills = monthlyBills
-      .filter((b) => b.month === currentMonth)
-      .sort((a, b) => {
-        if (a.is_paid !== b.is_paid) return a.is_paid ? 1 : -1;
-        return (a.due_day ?? 99) - (b.due_day ?? 99);
-      });
-    const unpaid = bills.filter((b) => !b.is_paid);
-    const paid = bills.filter((b) => b.is_paid);
-    const totalDue = bills.reduce((s, b) => s + b.amount, 0);
-    const paidTotal = paid.reduce((s, b) => s + (b.paid_amount ?? b.amount), 0);
+    const enriched = getMonthBillsWithSync(monthlyBills, transactions, currentMonth);
+    const unpaid = enriched.filter((x) => !x.effectivePaid).map((x) => x.bill);
+    const paid = enriched.filter((x) => x.effectivePaid).map((x) => x.bill);
+    const totalDue = enriched.reduce((s, x) => s + x.bill.amount, 0);
+    const paidTotal = paid.reduce((s, b) => s + b.amount, 0);
     const remainingTotal = unpaid.reduce((s, b) => s + b.amount, 0);
     const pct = totalDue > 0 ? Math.min(100, (paidTotal / totalDue) * 100) : 0;
-    return { bills, unpaid, paid, totalDue, paidTotal, remainingTotal, pct };
-  }, [monthlyBills, currentMonth]);
+    return {
+      bills: enriched.map((x) => x.bill),
+      unpaid,
+      paid,
+      totalDue,
+      paidTotal,
+      remainingTotal,
+      pct,
+    };
+  }, [monthlyBills, transactions, currentMonth]);
 
   const metrics = useMemo(() => {
     const totalBalance = accounts.reduce((sum, a) => sum + a.balance, 0);
