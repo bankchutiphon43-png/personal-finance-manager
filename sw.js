@@ -1,4 +1,4 @@
-const CACHE_NAME = "moneyflow-ghpages-v9";
+const CACHE_NAME = "moneyflow-ghpages-v10";
 const ASSETS = ["./", "./index.html", "./manifest.json", "./icons/icon-192.svg", "./icons/icon-512.svg"];
 
 self.addEventListener("install", (e) => {

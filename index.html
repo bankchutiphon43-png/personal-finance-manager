@@ -2209,9 +2209,10 @@
       return d >= 1 && d <= 31 ? d : null;
     }
 
-    function getBillDueMeta(bill) {
-      if (bill.is_paid) {
-        return { label: bill.paid_date ? `จ่ายแล้ว ${formatThaiDate(bill.paid_date)}` : "จ่ายแล้ว", cls: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300" };
+    function getBillDueMeta(bill, effectivePaid = bill.is_paid, effectivePaidDate = bill.paid_date, autoSynced = false) {
+      if (effectivePaid) {
+        const prefix = autoSynced ? "จ่ายแล้วจากรายจ่าย" : "จ่ายแล้ว";
+        return { label: effectivePaidDate ? `${prefix} ${formatThaiDate(effectivePaidDate)}` : prefix, cls: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300" };
       }
       const dueIso = resolveBillDueDate(bill);
       if (!dueIso) {
@@ -2227,14 +2228,59 @@
       return { label: `ครบกำหนด ${formatThaiDate(dueIso)}`, cls: "bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300" };
     }
 
-    function sortMonthBills(list) {
-      return [...list].sort((a, b) => {
-        if (Boolean(a.is_paid) !== Boolean(b.is_paid)) return a.is_paid ? 1 : -1;
-        const da = resolveBillDueDate(a) || "9999-99-99";
-        const db = resolveBillDueDate(b) || "9999-99-99";
-        if (da !== db) return da.localeCompare(db);
-        return String(a.title || "").localeCompare(String(b.title || ""), "th");
+    function computeBillExpenseSync(month) {
+      const monthBills = (data.monthly_bills || []).filter((b) => b.month === month);
+      const monthExpenses = (data.transactions || []).filter(
+        (tx) => tx.type === "expense" && String(tx.transaction_date || "").slice(0, 7) === month
+      );
+      const usedTxIds = new Set();
+      const matchedByBillId = new Map();
+
+      const ordered = [...monthBills].sort((a, b) =>
+        (resolveBillDueDate(a) || "9999-99-99").localeCompare(resolveBillDueDate(b) || "9999-99-99")
+      );
+      ordered.forEach((b) => {
+        const bTitle = normLabel(b.title);
+        const bAmt = roundMoney(b.amount);
+        if (!bTitle || bAmt <= 0) return;
+        const hit = monthExpenses.find(
+          (tx) =>
+            !usedTxIds.has(tx.id) &&
+            normLabel(tx.title) === bTitle &&
+            Math.abs(roundMoney(tx.amount) - bAmt) < 0.005
+        );
+        if (hit) {
+          usedTxIds.add(hit.id);
+          matchedByBillId.set(b.id, hit);
+        }
       });
+      return matchedByBillId;
+    }
+
+    function getMonthBillsWithSync(month) {
+      const matchedByBillId = computeBillExpenseSync(month);
+      const list = (data.monthly_bills || [])
+        .filter((b) => b.month === month)
+        .map((b) => {
+          const matchedTx = matchedByBillId.get(b.id) || null;
+          const effectivePaid = Boolean(b.is_paid || matchedTx);
+          const effectivePaidDate = matchedTx?.transaction_date || b.paid_date || null;
+          return {
+            bill: b,
+            matchedTx,
+            effectivePaid,
+            effectivePaidDate,
+            autoSynced: Boolean(matchedTx),
+          };
+        });
+      list.sort((a, b) => {
+        if (a.effectivePaid !== b.effectivePaid) return a.effectivePaid ? 1 : -1;
+        const da = resolveBillDueDate(a.bill) || "9999-99-99";
+        const db = resolveBillDueDate(b.bill) || "9999-99-99";
+        if (da !== db) return da.localeCompare(db);
+        return String(a.bill.title || "").localeCompare(String(b.bill.title || ""), "th");
+      });
+      return list;
     }
 
     function upsertBillPreset({ title, default_amount = null, due_day = null, person_name = "", note = "" }) {
@@ -2408,12 +2454,12 @@
     }
 
     function renderDashboardBillsCard(curM) {
-      const monthBills = sortMonthBills((data.monthly_bills || []).filter((b) => b.month === curM));
-      const totalDue = roundMoney(monthBills.reduce((s, b) => s + Number(b.amount || 0), 0));
-      const paidBills = monthBills.filter((b) => b.is_paid);
-      const unpaidBills = monthBills.filter((b) => !b.is_paid);
-      const paidTotal = roundMoney(paidBills.reduce((s, b) => s + Number(b.amount || 0), 0));
-      const remainingTotal = roundMoney(unpaidBills.reduce((s, b) => s + Number(b.amount || 0), 0));
+      const enriched = getMonthBillsWithSync(curM);
+      const totalDue = roundMoney(enriched.reduce((s, x) => s + Number(x.bill.amount || 0), 0));
+      const paidItems = enriched.filter((x) => x.effectivePaid);
+      const unpaidItems = enriched.filter((x) => !x.effectivePaid);
+      const paidTotal = roundMoney(paidItems.reduce((s, x) => s + Number(x.bill.amount || 0), 0));
+      const remainingTotal = roundMoney(unpaidItems.reduce((s, x) => s + Number(x.bill.amount || 0), 0));
       const pct = totalDue > 0 ? Math.min(100, (paidTotal / totalDue) * 100) : 0;
 
       return `
@@ -2422,9 +2468,9 @@
             <div>
               <h2 class="text-sm font-bold flex items-center gap-2">
                 <span>รายการที่ต้องจ่ายเดือนนี้ (${formatThaiMonth(curM, true)})</span>
-                ${unpaidBills.length > 0 ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-[11px] font-semibold">ค้าง ${unpaidBills.length}</span>` : ""}
+                ${unpaidItems.length > 0 ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-[11px] font-semibold">ค้าง ${unpaidItems.length}</span>` : ""}
               </h2>
-              <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${monthBills.length === 0 ? "เช็กลิสต์บิลที่ต้องจ่ายในเดือนนี้ (แยกอิสระจากรายรับ–รายจ่าย)" : `เช็กจ่ายแล้ว ${paidBills.length}/${monthBills.length} รายการ (ไม่หักยอดบัญชี)`}</p>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${enriched.length === 0 ? "เช็กลิสต์บิลที่ต้องจ่ายในเดือนนี้ (ซิงก์สถานะอัตโนมัติเมื่อบันทึกรายจ่ายตรงกัน)" : `จ่ายแล้ว ${paidItems.length}/${enriched.length} รายการ (เช็กเองไม่หักยอดบัญชี)`}</p>
             </div>
             <div class="flex items-center gap-2">
               <button onclick="ui.billMonth='${curM}';openBillModal()" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">+ เพิ่มรายการ</button>
@@ -2432,7 +2478,7 @@
             </div>
           </div>
 
-          ${monthBills.length === 0 ? `
+          ${enriched.length === 0 ? `
             <div class="rounded-2xl bg-slate-50 dark:bg-slate-800/60 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <p class="text-xs text-slate-500 dark:text-slate-400">ยังไม่มีรายการที่ต้องจ่ายในเดือน${formatThaiMonth(curM)} เช่น ค่าเช่า ค่าไฟ ค่าเน็ต ผ่อนชำระ</p>
               <button onclick="ui.billMonth='${curM}';openBillModal()" class="px-4 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold shrink-0 self-start sm:self-auto">+ สร้างรายการแรก</button>
@@ -2454,10 +2500,10 @@
             <div class="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
               <div class="h-full rounded-full bg-gradient-to-r from-indigo-500 to-emerald-500 transition-all" style="width:${pct}%"></div>
             </div>
-            ${unpaidBills.length > 0 ? `
+            ${unpaidItems.length > 0 ? `
               <div class="divide-y divide-slate-100 dark:divide-slate-800">
-                ${unpaidBills.slice(0, 4).map((b) => {
-                  const due = getBillDueMeta(b);
+                ${unpaidItems.slice(0, 4).map(({ bill: b }) => {
+                  const due = getBillDueMeta(b, false, null, false);
                   return `
                     <div class="py-2.5 flex items-center justify-between gap-2.5">
                       <div class="min-w-0">
@@ -2481,20 +2527,21 @@
     function renderBills() {
       const m = ui.billMonth || getTodayISO().slice(0, 7);
       const curM = getTodayISO().slice(0, 7);
-      const monthBills = sortMonthBills((data.monthly_bills || []).filter((b) => b.month === m));
-      const paidBills = monthBills.filter((b) => b.is_paid);
-      const unpaidBills = monthBills.filter((b) => !b.is_paid);
-      const totalDue = roundMoney(monthBills.reduce((s, b) => s + Number(b.amount || 0), 0));
-      const paidTotal = roundMoney(paidBills.reduce((s, b) => s + Number(b.amount || 0), 0));
-      const remainingTotal = roundMoney(unpaidBills.reduce((s, b) => s + Number(b.amount || 0), 0));
+      const enriched = getMonthBillsWithSync(m);
+      const paidItems = enriched.filter((x) => x.effectivePaid);
+      const unpaidItems = enriched.filter((x) => !x.effectivePaid);
+      const autoSyncedCount = enriched.filter((x) => x.autoSynced).length;
+      const totalDue = roundMoney(enriched.reduce((s, x) => s + Number(x.bill.amount || 0), 0));
+      const paidTotal = roundMoney(paidItems.reduce((s, x) => s + Number(x.bill.amount || 0), 0));
+      const remainingTotal = roundMoney(unpaidItems.reduce((s, x) => s + Number(x.bill.amount || 0), 0));
       const pct = totalDue > 0 ? Math.min(100, (paidTotal / totalDue) * 100) : 0;
       const copyableCount = getCopyableRecurringCount(m);
       const savedPresetCount = (data.bill_presets || []).length;
       const importablePresetCount = getImportableSavedPresetsCount(m);
 
-      const visible = monthBills.filter((b) => {
-        if (ui.billFilter === "unpaid") return !b.is_paid;
-        if (ui.billFilter === "paid") return b.is_paid;
+      const visible = enriched.filter((x) => {
+        if (ui.billFilter === "unpaid") return !x.effectivePaid;
+        if (ui.billFilter === "paid") return x.effectivePaid;
         return true;
       });
 
@@ -2519,15 +2566,15 @@
           <div class="rounded-3xl bg-gradient-to-br from-indigo-600 via-blue-600 to-cyan-600 p-6 text-white shadow-lg">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <p class="text-xs text-indigo-100">ยอดคงเหลือที่ต้องจ่าย • ${formatThaiMonth(m)} (${unpaidBills.length} รายการค้างจ่าย${paidBills.length > 0 ? ` • จ่ายแล้ว ${paidBills.length}` : ""})</p>
+                <p class="text-xs text-indigo-100">ยอดคงเหลือที่ต้องจ่าย • ${formatThaiMonth(m)} (${unpaidItems.length} รายการค้างจ่าย${paidItems.length > 0 ? ` • จ่ายแล้ว ${paidItems.length}` : ""})</p>
                 <p class="text-3xl sm:text-4xl font-bold tabular-nums mt-1">${formatTHB(remainingTotal)}</p>
-                <p class="text-[11px] text-indigo-100/90 mt-1">เช็กลิสต์เพื่อจำและตรวจสอบยอดจ่ายประจำเดือน (แยกอิสระจากรายรับ–รายจ่ายและยอดบัญชี)</p>
+                <p class="text-[11px] text-indigo-100/90 mt-1">หากบันทึกรายจ่ายในเดือนเดียวกันที่ชื่อและยอดเงินตรงกัน จะเปลี่ยนเป็น “จ่ายแล้ว” อัตโนมัติ (กดติ๊กเองในหน้านี้ไม่กระทบยอดบัญชี)</p>
               </div>
               <button onclick="openBillModal()" class="px-4 py-2.5 rounded-xl bg-white/20 hover:bg-white/30 text-xs font-semibold self-start sm:self-auto shrink-0">+ เพิ่มรายการที่ต้องจ่าย</button>
             </div>
             <div class="mt-4">
               <div class="flex items-center justify-between text-xs text-indigo-100 mb-1.5">
-                <span>ความคืบหน้าการจ่ายเดือนนี้ (${paidBills.length}/${monthBills.length} รายการ)</span>
+                <span>ความคืบหน้าการจ่ายเดือนนี้ (${paidItems.length}/${enriched.length} รายการ)</span>
                 <span class="font-bold tabular-nums">${pct.toFixed(1)}%</span>
               </div>
               <div class="h-2.5 rounded-full bg-white/20 overflow-hidden">
@@ -2548,23 +2595,24 @@
                 <p class="text-sm sm:text-base font-bold tabular-nums mt-0.5">${formatTHB(remainingTotal)}</p>
               </div>
             </div>
+            ${autoSyncedCount > 0 ? `<div class="mt-3 rounded-2xl bg-white/15 px-3.5 py-2 text-[11px] text-indigo-50 flex items-center justify-between"><span>ซิงก์เป็น “จ่ายแล้ว” อัตโนมัติจากรายจ่ายในเดือนนี้</span><strong class="tabular-nums text-emerald-200">${autoSyncedCount} รายการ</strong></div>` : ""}
           </div>
 
           <!-- Filter Tabs -->
-          ${monthBills.length > 0 ? `
+          ${enriched.length > 0 ? `
             <div class="inline-flex gap-1 p-1 rounded-2xl bg-slate-200/70 dark:bg-slate-800">
               ${[
-                ["all", `ทั้งหมด (${monthBills.length})`],
-                ["unpaid", `ยังไม่จ่าย (${unpaidBills.length})`],
-                ["paid", `จ่ายแล้ว (${paidBills.length})`],
+                ["all", `ทั้งหมด (${enriched.length})`],
+                ["unpaid", `ยังไม่จ่าย (${unpaidItems.length})`],
+                ["paid", `จ่ายแล้ว (${paidItems.length})`],
               ].map(([k, l]) => `<button onclick="ui.billFilter='${k}';render();" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold ${ui.billFilter === k ? "bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-sm" : "text-slate-600 dark:text-slate-300"}">${l}</button>`).join("")}
             </div>` : ""}
 
           <!-- Bill Checklist Cards -->
           ${visible.length === 0 ? `
             <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-10 text-center">
-              <p class="text-sm font-bold mb-1">${monthBills.length === 0 ? `ยังไม่มีรายการที่ต้องจ่ายในเดือน${formatThaiMonth(m)}` : "ไม่มีรายการในหมวดนี้"}</p>
-              <p class="text-xs text-slate-500 mb-4">บันทึกรายการที่ต้องจ่ายและยอดเงินไว้เช็กความครบถ้วน โดยไม่กระทบกับรายรับ–รายจ่ายของคุณ</p>
+              <p class="text-sm font-bold mb-1">${enriched.length === 0 ? `ยังไม่มีรายการที่ต้องจ่ายในเดือน${formatThaiMonth(m)}` : "ไม่มีรายการในหมวดนี้"}</p>
+              <p class="text-xs text-slate-500 mb-4">บันทึกรายการที่ต้องจ่ายและยอดเงินไว้เช็กความครบถ้วน ระบบจะจับคู่กับรายจ่ายที่ชื่อและจำนวนเงินตรงกันให้อัตโนมัติ</p>
               <div class="flex flex-wrap justify-center gap-2">
                 <button onclick="openBillModal()" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">+ เพิ่มรายการที่ต้องจ่าย</button>
                 ${importablePresetCount > 0 ? `<button onclick="importAllSavedBillPresets('${m}')" class="px-4 py-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-xs font-semibold">ดึงรายการที่บันทึกไว้ (+${importablePresetCount})</button>` : ""}
@@ -2572,18 +2620,19 @@
               </div>
             </div>` : `
             <div class="space-y-3">
-              ${visible.map((b) => {
-                const due = getBillDueMeta(b);
+              ${visible.map(({ bill: b, matchedTx, effectivePaid, effectivePaidDate, autoSynced }) => {
+                const due = getBillDueMeta(b, effectivePaid, effectivePaidDate, autoSynced);
                 return `
-                  <div class="rounded-3xl bg-white dark:bg-slate-900 border ${b.is_paid ? "border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/20 dark:bg-emerald-950/10" : "border-slate-200/80 dark:border-slate-800"} p-4 sm:p-5">
+                  <div class="rounded-3xl bg-white dark:bg-slate-900 border ${effectivePaid ? "border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/20 dark:bg-emerald-950/10" : "border-slate-200/80 dark:border-slate-800"} p-4 sm:p-5">
                     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div class="flex items-start gap-3 min-w-0">
-                        <button type="button" onclick="toggleBillPaid('${b.id}')" aria-label="${b.is_paid ? "ยกเลิกสถานะจ่ายแล้ว" : "ติ๊กว่าจ่ายแล้ว"}" class="w-10 h-10 rounded-2xl flex items-center justify-center text-sm font-bold shrink-0 mt-0.5 transition-colors ${b.is_paid ? "bg-emerald-600 text-white shadow-sm" : "border-2 border-slate-300 dark:border-slate-600 text-slate-300 hover:border-emerald-500 hover:text-emerald-500"}">
-                          ${b.is_paid ? "✓" : ""}
-                        </button>
+                        ${autoSynced
+                          ? `<span title="ซิงก์จากรายจ่ายอัตโนมัติ" class="w-10 h-10 rounded-2xl flex items-center justify-center text-sm font-bold shrink-0 mt-0.5 bg-emerald-600 text-white shadow-sm">✓</span>`
+                          : `<button type="button" onclick="toggleBillPaid('${b.id}')" aria-label="${effectivePaid ? "ยกเลิกสถานะจ่ายแล้ว" : "ติ๊กว่าจ่ายแล้ว"}" class="w-10 h-10 rounded-2xl flex items-center justify-center text-sm font-bold shrink-0 mt-0.5 transition-colors ${effectivePaid ? "bg-emerald-600 text-white shadow-sm" : "border-2 border-slate-300 dark:border-slate-600 text-slate-300 hover:border-emerald-500 hover:text-emerald-500"}">${effectivePaid ? "✓" : ""}</button>`}
                         <div class="min-w-0">
                           <div class="flex items-center gap-1.5 flex-wrap">
-                            <h3 class="text-sm sm:text-base font-bold ${b.is_paid ? "line-through text-slate-400" : ""} truncate">${esc(b.title)}</h3>
+                            <h3 class="text-sm sm:text-base font-bold ${effectivePaid ? "line-through text-slate-400" : ""} truncate">${esc(b.title)}</h3>
+                            ${autoSynced ? `<span class="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 text-[10px] font-semibold">ซิงก์จากรายจ่าย</span>` : ""}
                             ${b.is_recurring ? `<span class="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold">ใช้ซ้ำรายเดือน</span>` : ""}
                           </div>
                           <div class="flex items-center gap-1.5 flex-wrap mt-1.5">
@@ -2597,12 +2646,12 @@
                       <div class="flex items-center justify-between sm:flex-col sm:items-end gap-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 dark:border-slate-800 shrink-0">
                         <div class="sm:text-right">
                           <p class="text-[11px] text-slate-400">จำนวนที่ต้องจ่าย</p>
-                          <p class="text-base sm:text-lg font-bold tabular-nums ${b.is_paid ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}">${formatTHB(b.amount)}</p>
+                          <p class="text-base sm:text-lg font-bold tabular-nums ${effectivePaid ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}">${formatTHB(b.amount)}</p>
                         </div>
                         <div class="flex items-center gap-1.5">
-                          <button onclick="toggleBillPaid('${b.id}')" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors ${b.is_paid ? "border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800" : "bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"}">
-                            ${b.is_paid ? "ยกเลิกติ๊ก" : "✓ จ่ายแล้ว"}
-                          </button>
+                          ${autoSynced
+                            ? `<button type="button" data-title="${esc(matchedTx.title)}" onclick="jumpToDebtTransaction(this.dataset.title)" class="px-3 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 text-xs font-semibold">ดูรายจ่าย</button>`
+                            : `<button onclick="toggleBillPaid('${b.id}')" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors ${effectivePaid ? "border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800" : "bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"}">${effectivePaid ? "ยกเลิกติ๊ก" : "✓ จ่ายแล้ว"}</button>`}
                           <button onclick="openBillModal('${b.id}')" class="px-2.5 py-1.5 rounded-xl text-xs font-semibold text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-500/15">แก้</button>
                           <button onclick="deleteBill('${b.id}')" class="px-2.5 py-1.5 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/15">ลบ</button>
                         </div>
