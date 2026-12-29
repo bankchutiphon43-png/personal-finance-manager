@@ -459,7 +459,8 @@ export async function firebaseApiRequest<T = unknown>(
   url: string,
   options?: RequestInit
 ): Promise<T> {
-  const method = (options?.method || "GET").toUpperCase();
+  const rawMethod = (options?.method || "GET").toUpperCase();
+  const method = rawMethod === "PUT" ? "PATCH" : rawMethod;
   const body: Record<string, unknown> = options?.body
     ? JSON.parse(String(options.body))
     : {};
