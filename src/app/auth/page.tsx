@@ -1,7 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import Link from "next/link";
+import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -32,6 +31,28 @@ export default function AuthPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const logoTapCountRef = useRef(0);
+  const logoTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const handleSecretLogoTap = () => {
+    logoTapCountRef.current += 1;
+    if (logoTapTimerRef.current) clearTimeout(logoTapTimerRef.current);
+    if (logoTapCountRef.current >= 5) {
+      logoTapCountRef.current = 0;
+      router.push("/admin");
+      return;
+    }
+    logoTapTimerRef.current = setTimeout(() => {
+      logoTapCountRef.current = 0;
+    }, 2500);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (logoTapTimerRef.current) clearTimeout(logoTapTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (mode !== "forgot") return;
@@ -125,10 +146,11 @@ export default function AuthPage() {
   return (
     <div className="min-h-dvh flex flex-col justify-center items-center px-4 py-8 bg-gradient-to-br from-slate-50 via-blue-50/50 to-emerald-50/50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
       <div className="w-full max-w-md">
-        {/* Brand Header */}
+        {/* Brand Header (hidden 5-tap Admin trigger on logo) */}
         <div className="text-center mb-7">
           <div
-            className={`w-16 h-16 mx-auto mb-4 rounded-3xl flex items-center justify-center text-white shadow-lg ${
+            onClick={handleSecretLogoTap}
+            className={`w-16 h-16 mx-auto mb-4 rounded-3xl flex items-center justify-center text-white shadow-lg select-none ${
               mode === "forgot"
                 ? "bg-gradient-to-br from-amber-500 to-blue-600 shadow-blue-600/20"
                 : "bg-gradient-to-br from-blue-600 to-emerald-500 shadow-blue-600/25"
@@ -183,17 +205,11 @@ export default function AuthPage() {
 
           {mode === "forgot" && adminConfigured === false ? (
             <div className="space-y-4">
-              <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 p-4 text-xs text-amber-800 dark:text-amber-200 space-y-2.5">
+              <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 p-4 text-xs text-amber-800 dark:text-amber-200 space-y-1.5">
                 <p className="font-bold">ยังไม่ได้ตั้งรหัสแอดมินในระบบ</p>
                 <p className="leading-relaxed">
-                  กรุณาตั้งรหัสแอดมินครั้งแรกก่อน เพื่อใช้ยืนยันสิทธิ์ในการรีเซ็ตรหัสผ่านผู้ใช้งาน
+                  กรุณาให้ผู้ดูแลระบบตั้งรหัสแอดมินครั้งแรกก่อน เพื่อใช้ยืนยันสิทธิ์ในการรีเซ็ตรหัสผ่านผู้ใช้งาน
                 </p>
-                <Link
-                  href="/admin"
-                  className="w-full min-h-[42px] rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center justify-center"
-                >
-                  ตั้งรหัสแอดมินครั้งแรก
-                </Link>
               </div>
               <button
                 type="button"
@@ -371,18 +387,9 @@ export default function AuthPage() {
             </form>
           )}
 
-          <div className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800 space-y-3">
-            <Link
-              href="/admin"
-              className="w-full min-h-[42px] rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
-            >
-              <Shield className="w-4 h-4" />
-              <span>ผู้ดูแลระบบ (จัดการบัญชีและรหัสผ่านผู้ใช้)</span>
-            </Link>
-            <div className="flex items-center gap-2.5 text-xs text-slate-500 dark:text-slate-400">
-              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>ข้อมูลการเงินของคุณถูกแยกเก็บเป็นส่วนตัว เฉพาะบัญชีของคุณเท่านั้น</span>
-            </div>
+          <div className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2.5 text-xs text-slate-500 dark:text-slate-400">
+            <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>ข้อมูลการเงินของคุณถูกแยกเก็บเป็นส่วนตัว เฉพาะบัญชีของคุณเท่านั้น</span>
           </div>
         </div>
       </div>

@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import Link from "next/link";
 import {
   Check,
   DatabaseBackup,
@@ -12,7 +11,6 @@ import {
   LogOut,
   Monitor,
   Moon,
-  Shield,
   Smartphone,
   Sun,
   User,
@@ -151,7 +149,7 @@ export default function SettingsPage() {
   return (
     <AppShell
       title="ตั้งค่า"
-      subtitle="จัดการโปรไฟล์ รหัสผ่าน ผู้ดูแลระบบ ธีมสี การสำรองข้อมูล และการติดตั้งแอปบนมือถือ"
+      subtitle="จัดการโปรไฟล์ รหัสผ่าน ธีมสี การสำรองข้อมูล และการติดตั้งแอปบนมือถือ"
     >
       <div className="max-w-2xl space-y-5">
         {/* Profile Settings */}
@@ -322,30 +320,6 @@ export default function SettingsPage() {
               <span>{resetWithAdminMode ? "รีเซ็ตรหัสผ่านใหม่" : "บันทึกรหัสผ่านใหม่"}</span>
             </button>
           </form>
-        </section>
-
-        {/* Admin Console Entry */}
-        <section className="rounded-3xl bg-white dark:bg-slate-900 border border-indigo-200/80 dark:border-indigo-900/60 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
-              <Shield className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                ผู้ดูแลระบบ (Admin)
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                ตั้งรหัสแอดมิน จัดการบัญชีผู้ใช้งาน รีเซ็ตรหัสผ่าน หรือเพิ่ม/ลบบัญชีผู้ใช้
-              </p>
-            </div>
-          </div>
-          <Link
-            href="/admin"
-            className="inline-flex items-center justify-center gap-1.5 px-4 min-h-[44px] rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shrink-0"
-          >
-            <Shield className="w-4 h-4" />
-            <span>เข้าหน้าผู้ดูแลระบบ</span>
-          </Link>
         </section>
 
         {/* Theme / Dark Mode */}
