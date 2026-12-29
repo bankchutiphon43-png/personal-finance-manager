@@ -996,6 +996,21 @@
       render();
     }
 
+    let secretLogoTapCount = 0;
+    let secretLogoTapTimer = null;
+    function handleSecretLogoTap() {
+      secretLogoTapCount += 1;
+      if (secretLogoTapTimer) clearTimeout(secretLogoTapTimer);
+      if (secretLogoTapCount >= 5) {
+        secretLogoTapCount = 0;
+        openAdminPanel();
+        return;
+      }
+      secretLogoTapTimer = setTimeout(() => {
+        secretLogoTapCount = 0;
+      }, 2500);
+    }
+
     function renderAuthScreen() {
       const hasAdmin = Boolean(loadAdminConfig());
       const draftEmail = ui.authEmailDraft || "";
@@ -1005,7 +1020,7 @@
           <div class="min-h-dvh flex flex-col justify-center items-center px-4 py-8 bg-gradient-to-br from-slate-50 via-blue-50/50 to-emerald-50/50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
             <div class="w-full max-w-md">
               <div class="text-center mb-6">
-                <div class="w-16 h-16 mx-auto mb-4 rounded-3xl bg-gradient-to-br from-amber-500 to-blue-600 flex items-center justify-center text-white shadow-lg shadow-blue-600/20">
+                <div onclick="handleSecretLogoTap()" class="w-16 h-16 mx-auto mb-4 rounded-3xl bg-gradient-to-br from-amber-500 to-blue-600 flex items-center justify-center text-white shadow-lg shadow-blue-600/20 select-none">
                   <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
                 </div>
                 <h1 class="text-2xl font-bold tracking-tight">ลืมรหัสผ่าน</h1>
@@ -1013,10 +1028,9 @@
               </div>
               <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-xl p-6 sm:p-7">
                 ${!hasAdmin ? `
-                  <div class="rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 p-4 text-xs text-amber-800 dark:text-amber-200 space-y-2.5 mb-4">
+                  <div class="rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 p-4 text-xs text-amber-800 dark:text-amber-200 space-y-1.5 mb-4">
                     <p class="font-bold">ยังไม่ได้ตั้งรหัสแอดมินบนอุปกรณ์นี้</p>
-                    <p class="leading-relaxed">กรุณาตั้งรหัสแอดมินครั้งแรกก่อน เพื่อใช้ยืนยันสิทธิ์ในการรีเซ็ตรหัสผ่านผู้ใช้งาน</p>
-                    <button type="button" onclick="openAdminPanel()" class="w-full min-h-[42px] rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">ตั้งรหัสแอดมินครั้งแรก</button>
+                    <p class="leading-relaxed">กรุณาให้ผู้ดูแลระบบตั้งรหัสแอดมินครั้งแรกก่อน เพื่อใช้ยืนยันสิทธิ์ในการรีเซ็ตรหัสผ่านผู้ใช้งาน</p>
                   </div>` : `
                   <form onsubmit="handleForgotPasswordSubmit(event)" class="space-y-3.5">
                     <div>
@@ -1038,9 +1052,8 @@
                     ${ui.authError ? `<div role="alert" class="rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 px-3.5 py-2.5 text-xs font-medium text-rose-600 dark:text-rose-300">${esc(ui.authError)}</div>` : ""}
                     <button type="submit" class="w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-blue-600 to-emerald-600 hover:from-blue-700 hover:to-emerald-700 text-white text-sm font-semibold shadow-md">ยืนยันตั้งรหัสผ่านใหม่</button>
                   </form>`}
-                <div class="mt-4 flex flex-col gap-2">
+                <div class="mt-4">
                   <button type="button" onclick="ui.authMode='login';ui.authError='';render();" class="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold">กลับไปหน้าเข้าสู่ระบบ</button>
-                  <button type="button" onclick="openAdminPanel()" class="w-full min-h-[40px] rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-xs font-semibold">เปิดหน้าจัดการผู้ใช้ทั้งหมด (Admin)</button>
                 </div>
               </div>
             </div>
@@ -1051,7 +1064,7 @@
         <div class="min-h-dvh flex flex-col justify-center items-center px-4 py-8 bg-gradient-to-br from-slate-50 via-blue-50/50 to-emerald-50/50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
           <div class="w-full max-w-md">
             <div class="text-center mb-7">
-              <div class="w-16 h-16 mx-auto mb-4 rounded-3xl bg-gradient-to-br from-blue-600 to-emerald-500 flex items-center justify-center text-white text-2xl font-bold shadow-lg shadow-blue-600/25">฿</div>
+              <div onclick="handleSecretLogoTap()" class="w-16 h-16 mx-auto mb-4 rounded-3xl bg-gradient-to-br from-blue-600 to-emerald-500 flex items-center justify-center text-white text-2xl font-bold shadow-lg shadow-blue-600/25 select-none">฿</div>
               <h1 class="text-2xl font-bold tracking-tight">MoneyFlow</h1>
               <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">ระบบจัดการรายรับ–รายจ่ายและวางแผนการเงินส่วนตัว</p>
             </div>
@@ -1087,15 +1100,9 @@
                   ${ui.authMode === "login" ? "เข้าสู่ระบบ" : "สร้างบัญชีผู้ใช้งาน"}
                 </button>
               </form>
-              <div class="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
-                <button type="button" onclick="openAdminPanel()" class="w-full min-h-[42px] rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 text-xs font-semibold flex items-center justify-center gap-2 transition-colors">
-                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-                  <span>ผู้ดูแลระบบ (จัดการบัญชีและรหัสผ่านผู้ใช้)</span>
-                </button>
-                <p class="text-xs text-slate-500 dark:text-slate-400 text-center">
-                  ข้อมูลการเงินถูกแยกเก็บเฉพาะบัญชีของคุณอย่างปลอดภัย และสำรองเป็นไฟล์ JSON/Excel ได้ทุกเวลา
-                </p>
-              </div>
+              <p class="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 text-center">
+                ข้อมูลการเงินถูกแยกเก็บเฉพาะบัญชีของคุณอย่างปลอดภัย และสำรองเป็นไฟล์ JSON/Excel ได้ทุกเวลา
+              </p>
             </div>
           </div>
         </div>`;
@@ -3485,16 +3492,6 @@
               <button type="submit" class="px-5 min-h-[42px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold">บันทึกรหัสผ่านใหม่</button>
             </form>
           </div>
-          <div class="rounded-3xl bg-white dark:bg-slate-900 border border-indigo-200/80 dark:border-indigo-900/60 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <div class="flex items-center gap-2">
-                <p class="text-sm font-bold">ผู้ดูแลระบบ (Admin)</p>
-                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${hasAdmin ? "bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300" : "bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300"}">${hasAdmin ? "ตั้งรหัสแล้ว" : "ยังไม่ตั้งรหัส"}</span>
-              </div>
-              <p class="text-xs text-slate-500 mt-0.5">ตั้งรหัสแอดมิน จัดการบัญชีผู้ใช้งาน รีเซ็ตรหัสผ่าน หรือเพิ่ม/ลบผู้ใช้</p>
-            </div>
-            <button type="button" onclick="openAdminPanel()" class="px-4 min-h-[44px] rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shrink-0">${hasAdmin ? "เข้าหน้าผู้ดูแลระบบ" : "ตั้งรหัสแอดมินครั้งแรก"}</button>
-          </div>
           <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 space-y-3">
             <h2 class="text-base font-bold">ธีมสี (Dark Mode)</h2>
             <div class="grid grid-cols-3 gap-2.5">
@@ -3564,8 +3561,8 @@
       if (!hasAdmin) {
         openModal("ยังไม่ได้ตั้งรหัสแอดมิน", `
           <div class="space-y-3.5 text-xs">
-            <p class="text-slate-600 dark:text-slate-300 leading-relaxed">กรุณาตั้งรหัสแอดมินครั้งแรกก่อน เพื่อใช้ยืนยันสิทธิ์ในการรีเซ็ตรหัสผ่านบัญชีผู้ใช้งาน</p>
-            <button type="button" onclick="openAdminPanel()" class="w-full min-h-[44px] rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold">ตั้งรหัสแอดมินครั้งแรก</button>
+            <p class="text-slate-600 dark:text-slate-300 leading-relaxed">กรุณาให้ผู้ดูแลระบบตั้งรหัสแอดมินครั้งแรกก่อน เพื่อใช้ยืนยันสิทธิ์ในการรีเซ็ตรหัสผ่านบัญชีผู้ใช้งาน</p>
+            <button type="button" onclick="closeModal()" class="w-full min-h-[42px] rounded-xl bg-slate-900 dark:bg-slate-700 text-white font-semibold">เข้าใจแล้ว</button>
           </div>`);
         return;
       }
