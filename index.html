@@ -320,7 +320,8 @@
     function getCategory(id) { return data.categories.find((c) => c.id === id); }
     function getUniquePeople() {
       const set = new Set();
-      data.transactions.forEach((t) => { if (t.person_name && t.person_name.trim()) set.add(t.person_name.trim()); });
+      (data.transactions || []).forEach((t) => { if (t.person_name && t.person_name.trim()) set.add(t.person_name.trim()); });
+      (data.title_presets || []).forEach((p) => { if (p.person_name && p.person_name.trim()) set.add(p.person_name.trim()); });
       return Array.from(set);
     }
 
@@ -839,7 +840,8 @@
     function renderAddPage() {
       const editing = ui.editingTxId ? data.transactions.find((t) => t.id === ui.editingTxId) : null;
       const cats = data.categories.filter((c) => c.type === (ui.addType === "income" ? "income" : "expense"));
-      const recentPeople = getUniquePeople().slice(0, 8);
+      const allPeople = getUniquePeople();
+      const recentPeople = allPeople.slice(0, 8);
       const presets = (data.title_presets || []).filter((p) => p.type === ui.addType);
       if (data.accounts.length === 0) {
         return `<div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-8 text-center">
@@ -888,8 +890,12 @@
             </div>
             <div>
               <label class="block text-xs font-semibold mb-1.5">ผู้ที่เกี่ยวข้อง / บุคคลในรายการ (ไม่บังคับ)</label>
-              <input id="f-person" maxlength="100" value="${editing ? esc(editing.person_name || "") : ""}" placeholder="เช่น คุณแม่, แฟน, เพื่อนสมชาย, ลูกค้าคุณเมย์" class="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm" />
-              ${recentPeople.length > 0 ? `<div class="flex flex-wrap gap-1.5 mt-2">${recentPeople.map((p) => `<button type="button" onclick="document.getElementById('f-person').value='${esc(p)}'" class="px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-xs font-medium hover:bg-blue-100 dark:hover:bg-blue-500/20">${esc(p)}</button>`).join("")}</div>` : ""}
+              <div class="flex gap-1.5">
+                <input id="f-person" list="f-person-list" maxlength="100" value="${editing ? esc(editing.person_name || "") : ""}" placeholder="พิมพ์เอง หรือเลือกจากที่มีอยู่แล้ว" class="flex-1 min-w-0 min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm" />
+                <datalist id="f-person-list">${allPeople.map((p) => `<option value="${esc(p)}"></option>`).join("")}</datalist>
+                ${allPeople.length > 0 ? `<select aria-label="เลือกผู้ที่เกี่ยวข้องที่มีอยู่แล้ว" onchange="if(this.value){document.getElementById('f-person').value=this.value;this.value='';}" class="max-w-[138px] min-h-[44px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-semibold shrink-0"><option value="">เลือกเดิม (${allPeople.length})</option>${allPeople.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("")}</select>` : ""}
+              </div>
+              ${recentPeople.length > 0 ? `<div class="flex flex-wrap gap-1.5 mt-2">${recentPeople.map((p) => `<button type="button" data-person="${esc(p)}" onclick="document.getElementById('f-person').value=this.dataset.person" class="px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-xs font-medium hover:bg-emerald-100 dark:hover:bg-emerald-500/20">${esc(p)}</button>`).join("")}</div>` : ""}
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
@@ -1006,14 +1012,27 @@
       const typeLabel = ui.addType === "income" ? "รายรับ" : ui.addType === "transfer" ? "โอนเงิน" : "รายจ่าย";
       const cats = data.categories.filter((c) => c.type === (ui.addType === "income" ? "income" : "expense"));
       const presets = (data.title_presets || []).filter((p) => p.type === ui.addType);
+      const existingPeople = getUniquePeople();
       openModal(`จัดการชื่อรายการล่วงหน้า (${typeLabel})`, `
         <div class="space-y-4">
           <form onsubmit="addPresetFromModal(event)" class="space-y-2.5 pb-4 border-b border-slate-100 dark:border-slate-800">
             <input id="mp-title" required maxlength="140" placeholder="ชื่อรายการที่ใช้บ่อย เช่น กาแฟ, ค่าทางด่วน, เงินเดือน" class="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm" />
             <div class="grid grid-cols-2 gap-2">
               <input id="mp-amt" type="number" step="0.01" min="0" placeholder="จำนวนเงินประจำ (ไม่บังคับ)" class="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums" />
-              <input id="mp-person" maxlength="100" placeholder="ผู้ที่เกี่ยวข้อง (ไม่บังคับ)" class="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs" />
+              <input id="mp-person" list="mp-people-list" maxlength="100" placeholder="ผู้ที่เกี่ยวข้อง (ไม่บังคับ)" class="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs" />
             </div>
+            <datalist id="mp-people-list">${existingPeople.map((p) => `<option value="${esc(p)}"></option>`).join("")}</datalist>
+            ${existingPeople.length > 0 ? `
+              <div class="space-y-1.5">
+                <select aria-label="ดึงผู้ที่เกี่ยวข้องที่มีอยู่แล้ว" onchange="if(this.value){document.getElementById('mp-person').value=this.value;this.value='';}" class="w-full min-h-[40px] px-3 rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-medium">
+                  <option value="">เลือกผู้ที่เกี่ยวข้องที่มีอยู่แล้ว (${existingPeople.length} รายชื่อ)</option>
+                  ${existingPeople.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("")}
+                </select>
+                <div class="flex flex-wrap gap-1.5">
+                  ${existingPeople.slice(0, 8).map((p) => `<button type="button" data-person="${esc(p)}" onclick="document.getElementById('mp-person').value=this.dataset.person" class="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-emerald-100 dark:bg-slate-800 dark:hover:bg-emerald-500/20 text-slate-700 dark:text-slate-200 text-[11px] font-medium transition-colors">${esc(p)}</button>`).join("")}
+                </div>
+              </div>
+            ` : ""}
             ${ui.addType !== "transfer" ? `<select id="mp-cat" class="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"><option value="">ไม่ระบุหมวดหมู่ล่วงหน้า</option>${cats.map((c) => `<option value="${c.id}">หมวด: ${esc(c.name)}</option>`).join("")}</select>` : ""}
             <button type="submit" class="w-full min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">+ เพิ่มรายการล่วงหน้า</button>
           </form>
@@ -1027,7 +1046,7 @@
                 </div>
                 <div class="flex items-center gap-1 shrink-0">
                   <button type="button" onclick="closeModal();applyTitlePreset('${p.id}');" class="px-2.5 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold">ใช้</button>
-                  <button type="button" onclick="deleteTitlePreset('${p.id}')" class="px-2 py-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/15 text-xs font-semibold">ลบ</button>
+                  <button type="button" onclick="deleteTitlePreset('${p.id}')" class="px-2.5 py-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/15 text-xs font-semibold">ลบ</button>
                 </div>
               </div>`;
             }).join("")}
