@@ -1,0 +1,25 @@
+{
+  "name": "MoneyFlow — จัดการการเงินส่วนตัว",
+  "short_name": "MoneyFlow",
+  "description": "แอปบันทึกรายรับ-รายจ่าย วางแผนงบประมาณ และเป้าหมายการออมส่วนตัว",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#F8FAFC",
+  "theme_color": "#2563EB",
+  "lang": "th",
+  "icons": [
+    {
+      "src": "/icons/icon-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

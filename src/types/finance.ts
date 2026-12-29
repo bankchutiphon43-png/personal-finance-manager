@@ -1,0 +1,115 @@
+export type AccountType = "cash" | "bank" | "ewallet" | "savings";
+export type CategoryType = "income" | "expense";
+export type TransactionType = "income" | "expense" | "transfer";
+export type ThemePreference = "light" | "dark" | "system";
+export type SavingsTxType = "deposit" | "withdraw";
+export type SavingsGoalStatus = "active" | "completed" | "paused";
+
+export interface UserProfile {
+  id: string;
+  email: string;
+  full_name: string;
+  currency: string;
+  theme: ThemePreference;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Account {
+  id: string;
+  user_id: string;
+  name: string;
+  type: AccountType;
+  balance: number;
+  initial_balance: number;
+  color: string;
+  icon: string;
+  is_archived: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Category {
+  id: string;
+  user_id: string;
+  name: string;
+  type: CategoryType;
+  icon: string;
+  color: string;
+  is_default: boolean;
+  created_at: string;
+}
+
+export interface Transaction {
+  id: string;
+  user_id: string;
+  type: TransactionType;
+  title: string;
+  amount: number;
+  transaction_date: string; // YYYY-MM-DD
+  category_id: string | null;
+  account_id: string;
+  to_account_id: string | null;
+  note: string;
+  receipt_url: string | null;
+  idempotency_key: string | null;
+  created_at: string;
+  updated_at: string;
+  // Joined display helpers (optional)
+  category?: Category | null;
+  account?: Account | null;
+  to_account?: Account | null;
+}
+
+export interface Budget {
+  id: string;
+  user_id: string;
+  category_id: string | null;
+  month: string; // YYYY-MM
+  amount: number;
+  alert_threshold: number;
+  created_at: string;
+  updated_at: string;
+  category?: Category | null;
+  spent?: number;
+}
+
+export interface SavingsGoal {
+  id: string;
+  user_id: string;
+  name: string;
+  target_amount: number;
+  current_amount: number;
+  target_date: string | null;
+  linked_account_id: string | null;
+  icon: string;
+  color: string;
+  status: SavingsGoalStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SavingsTransaction {
+  id: string;
+  user_id: string;
+  goal_id: string;
+  account_id: string | null;
+  amount: number;
+  type: SavingsTxType;
+  transaction_date: string;
+  note: string;
+  created_at: string;
+  goal_name?: string;
+  account_name?: string;
+}
+
+export interface BackupPayload {
+  version: string;
+  exported_at: string;
+  accounts: Account[];
+  categories: Category[];
+  transactions: Transaction[];
+  budgets: Budget[];
+  savings_goals: SavingsGoal[];
+  savings_transactions: SavingsTransaction[];
+}
