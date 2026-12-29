@@ -14,10 +14,11 @@ import {
   X,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { ConfirmDeleteModal } from "@/components/ConfirmDeleteModal";
 import { apiRequest, useFinance } from "@/components/FinanceProvider";
 import { COLOR_PALETTE } from "@/lib/constants";
 import { formatTHB, formatThaiDate, getTodayISO } from "@/lib/format";
-import type { SavingsGoal, SavingsTxType } from "@/types/finance";
+import type { SavingsGoal, SavingsTransaction, SavingsTxType } from "@/types/finance";
 
 export default function SavingsPage() {
   const {
@@ -49,6 +50,11 @@ export default function SavingsPage() {
   const [txNote, setTxNote] = useState("");
   const [savingTx, setSavingTx] = useState(false);
   const [txError, setTxError] = useState<string | null>(null);
+
+  // Delete confirmation modal state
+  const [deletingGoal, setDeletingGoal] = useState<SavingsGoal | null>(null);
+  const [deletingTx, setDeletingTx] = useState<SavingsTransaction | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const goalMap = useMemo(
     () => new Map(savingsGoals.map((g) => [g.id, g])),
@@ -130,16 +136,18 @@ export default function SavingsPage() {
     }
   };
 
-  const handleDeleteGoal = async (g: SavingsGoal) => {
-    if (!window.confirm(`ยืนยันการลบเป้าหมาย “${g.name}” และประวัติการออมทั้งหมดของเป้าหมายนี้?`)) {
-      return;
-    }
+  const confirmDeleteGoal = async () => {
+    if (!deletingGoal || deleting) return;
+    setDeleting(true);
     try {
-      await apiRequest(`/api/savings/goals/${g.id}`, { method: "DELETE" });
+      await apiRequest(`/api/savings/goals/${deletingGoal.id}`, { method: "DELETE" });
       notify("ลบเป้าหมายการออมเรียบร้อยแล้ว");
+      setDeletingGoal(null);
       await refresh(true);
     } catch (err) {
       notify(err instanceof Error ? err.message : "ลบเป้าหมายไม่สำเร็จ", "error");
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -187,13 +195,18 @@ export default function SavingsPage() {
     }
   };
 
-  const handleDeleteSavingsTx = async (id: string) => {
+  const confirmDeleteSavingsTx = async () => {
+    if (!deletingTx || deleting) return;
+    setDeleting(true);
     try {
-      await apiRequest(`/api/savings/transactions/${id}`, { method: "DELETE" });
+      await apiRequest(`/api/savings/transactions/${deletingTx.id}`, { method: "DELETE" });
       notify("ลบประวัติการออมและปรับยอดเรียบร้อยแล้ว");
+      setDeletingTx(null);
       await refresh(true);
     } catch (err) {
       notify(err instanceof Error ? err.message : "ลบรายการไม่สำเร็จ", "error");
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -311,7 +324,7 @@ export default function SavingsPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleDeleteGoal(g)}
+                        onClick={() => setDeletingGoal(g)}
                         aria-label="ลบเป้าหมาย"
                         className="p-2 rounded-xl text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/15"
                       >
@@ -410,7 +423,7 @@ export default function SavingsPage() {
                       </span>
                       <button
                         type="button"
-                        onClick={() => handleDeleteSavingsTx(tx.id)}
+                        onClick={() => setDeletingTx(tx)}
                         aria-label="ลบประวัติการออม"
                         className="p-1.5 rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600"
                       >
@@ -656,6 +669,36 @@ export default function SavingsPage() {
           </div>
         </div>
       )}
+
+      <ConfirmDeleteModal
+        open={Boolean(deletingGoal)}
+        title="ยืนยันการลบเป้าหมายการออม?"
+        description={
+          deletingGoal
+            ? `ต้องการลบเป้าหมาย “${deletingGoal.name}” (ออมแล้ว ${formatTHB(deletingGoal.current_amount)} / ${formatTHB(deletingGoal.target_amount)}) หรือไม่?`
+            : ""
+        }
+        warning="ประวัติการออมทั้งหมดที่ผูกกับเป้าหมายนี้จะถูกลบไปด้วย และไม่สามารถกู้คืนได้"
+        confirmLabel="ลบเป้าหมาย"
+        loading={deleting}
+        onConfirm={confirmDeleteGoal}
+        onCancel={() => setDeletingGoal(null)}
+      />
+
+      <ConfirmDeleteModal
+        open={Boolean(deletingTx)}
+        title="ยืนยันการลบประวัติการออม?"
+        description={
+          deletingTx
+            ? `ต้องการลบรายการ${deletingTx.type === "deposit" ? "ฝากออม" : "ถอนเงินออม"} จำนวน ${formatTHB(deletingTx.amount)} วันที่ ${formatThaiDate(deletingTx.transaction_date)} หรือไม่?`
+            : ""
+        }
+        warning="ยอดเงินในเป้าหมายการออมและบัญชีที่เกี่ยวข้องจะถูกคำนวณคืนอัตโนมัติ"
+        confirmLabel="ลบรายการ"
+        loading={deleting}
+        onConfirm={confirmDeleteSavingsTx}
+        onCancel={() => setDeletingTx(null)}
+      />
     </AppShell>
   );
 }

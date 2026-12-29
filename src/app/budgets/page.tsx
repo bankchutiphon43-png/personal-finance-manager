@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { ConfirmDeleteModal } from "@/components/ConfirmDeleteModal";
 import { apiRequest, useFinance } from "@/components/FinanceProvider";
 import { IconGlyph } from "@/components/IconGlyph";
 import { formatTHB, formatThaiMonth, getCurrentMonthISO, shiftMonth } from "@/lib/format";
@@ -27,6 +28,8 @@ export default function BudgetsPage() {
   const [threshold, setThreshold] = useState("80");
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [deletingBudget, setDeletingBudget] = useState<{ id: string; label: string; amount: number } | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const expenseCategories = useMemo(
     () => categories.filter((c) => c.type === "expense"),
@@ -116,13 +119,18 @@ export default function BudgetsPage() {
     }
   };
 
-  const handleDelete = async (id: string) => {
+  const confirmDeleteBudget = async () => {
+    if (!deletingBudget || deleting) return;
+    setDeleting(true);
     try {
-      await apiRequest(`/api/budgets/${id}`, { method: "DELETE" });
+      await apiRequest(`/api/budgets/${deletingBudget.id}`, { method: "DELETE" });
       notify("ลบงบประมาณเรียบร้อยแล้ว");
+      setDeletingBudget(null);
       await refresh(true);
     } catch (err) {
       notify(err instanceof Error ? err.message : "ลบงบประมาณไม่สำเร็จ", "error");
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -280,7 +288,13 @@ export default function BudgetsPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleDelete(b.id)}
+                        onClick={() =>
+                          setDeletingBudget({
+                            id: b.id,
+                            label: b.category ? b.category.name : "งบประมาณรวมทั้งเดือน",
+                            amount: b.amount,
+                          })
+                        }
                         aria-label="ลบงบประมาณ"
                         className="p-2 rounded-xl text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/15"
                       >
@@ -426,6 +440,21 @@ export default function BudgetsPage() {
           </div>
         </div>
       )}
+
+      <ConfirmDeleteModal
+        open={Boolean(deletingBudget)}
+        title="ยืนยันการลบงบประมาณ?"
+        description={
+          deletingBudget
+            ? `ต้องการลบงบประมาณ “${deletingBudget.label}” วงเงิน ${formatTHB(deletingBudget.amount)} ของเดือน${formatThaiMonth(month)} หรือไม่?`
+            : ""
+        }
+        warning="รายการธุรกรรมรายจ่ายของคุณจะยังคงอยู่ตามปกติ แต่การแจ้งเตือนงบนี้จะถูกนำออก"
+        confirmLabel="ลบงบประมาณ"
+        loading={deleting}
+        onConfirm={confirmDeleteBudget}
+        onCancel={() => setDeletingBudget(null)}
+      />
     </AppShell>
   );
 }
