@@ -812,14 +812,23 @@
     }
 
     function deleteTx(txId) {
-      const idx = data.transactions.findIndex((t) => t.id === txId);
-      if (idx === -1) return;
-      if (!confirm(`ยืนยันการลบรายการ “${data.transactions[idx].title}”?\nยอดเงินในบัญชีจะถูกคำนวณคืนอัตโนมัติ`)) return;
-      applyTxBalance(data.transactions[idx], -1);
-      data.transactions.splice(idx, 1);
-      saveUserData();
-      notify("ลบรายการและคืนยอดเงินเรียบร้อยแล้ว");
-      render();
+      const tx = data.transactions.find((t) => t.id === txId);
+      if (!tx) return;
+      openDeleteConfirm({
+        title: "ยืนยันการลบรายการธุรกรรม?",
+        description: `ต้องการลบรายการ “${tx.title}” จำนวน ${formatTHB(tx.amount)} (${formatThaiDate(tx.transaction_date)}) หรือไม่?`,
+        warning: "ยอดเงินในบัญชีที่เกี่ยวข้องจะถูกคำนวณคืนอัตโนมัติ และไม่สามารถกู้คืนรายการนี้ได้",
+        confirmLabel: "ลบรายการ",
+        onConfirm: () => {
+          const idx = data.transactions.findIndex((t) => t.id === txId);
+          if (idx === -1) return;
+          applyTxBalance(data.transactions[idx], -1);
+          data.transactions.splice(idx, 1);
+          saveUserData();
+          notify("ลบรายการและคืนยอดเงินเรียบร้อยแล้ว");
+          render();
+        },
+      });
     }
 
     function renderAddPage() {
@@ -1032,10 +1041,18 @@
 
     function deleteAccount(id) {
       const a = getAccount(id);
-      if (!a || !confirm(`ยืนยันการลบบัญชี “${a.name}”?`)) return;
-      data.accounts = data.accounts.filter((x) => x.id !== id);
-      data.transactions = data.transactions.filter((t) => t.account_id !== id);
-      saveUserData(); notify("ลบบัญชีแล้ว"); render();
+      if (!a) return;
+      openDeleteConfirm({
+        title: `ยืนยันการลบบัญชี “${a.name}”?`,
+        description: `บัญชีนี้มียอดคงเหลือ ${formatTHB(a.balance)} ต้องการลบบัญชีนี้ใช่หรือไม่?`,
+        warning: "การลบบัญชีจะลบรายการธุรกรรมที่ผูกกับบัญชีนี้ทั้งหมด และไม่สามารถกู้คืนได้",
+        confirmLabel: "ลบบัญชี",
+        onConfirm: () => {
+          data.accounts = data.accounts.filter((x) => x.id !== id);
+          data.transactions = data.transactions.filter((t) => t.account_id !== id);
+          saveUserData(); notify("ลบบัญชีเรียบร้อยแล้ว"); render();
+        },
+      });
     }
 
     function renderCategories() {
@@ -1098,9 +1115,17 @@
 
     function deleteCategory(id) {
       const c = getCategory(id);
-      if (!c || !confirm(`ลบหมวดหมู่ “${c.name}”?`)) return;
-      data.categories = data.categories.filter((x) => x.id !== id);
-      saveUserData(); notify("ลบหมวดหมู่แล้ว"); render();
+      if (!c) return;
+      openDeleteConfirm({
+        title: `ยืนยันการลบหมวดหมู่ “${c.name}”?`,
+        description: `ต้องการลบหมวดหมู่${c.type === "income" ? "รายรับ" : "รายจ่าย"}นี้ใช่หรือไม่?`,
+        warning: "รายการธุรกรรมเดิมที่ใช้หมวดหมู่นี้จะยังคงอยู่ (แสดงเป็นไม่ระบุหมวดหมู่)",
+        confirmLabel: "ลบหมวดหมู่",
+        onConfirm: () => {
+          data.categories = data.categories.filter((x) => x.id !== id);
+          saveUserData(); notify("ลบหมวดหมู่เรียบร้อยแล้ว"); render();
+        },
+      });
     }
 
     function shiftReport(dir) {
@@ -1238,7 +1263,7 @@
                 return `<div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 space-y-3">
                   <div class="flex justify-between items-start">
                     <div><p class="text-sm font-bold">${cat ? esc(cat.name) : "งบประมาณรวมทั้งเดือน"}</p><p class="text-xs font-semibold ${b.pct>100?"text-rose-600":b.pct>=80?"text-amber-600":"text-emerald-600"}">${b.pct>100?"เกินงบประมาณ!":b.pct>=80?"ใกล้เต็มงบ":"อยู่ในงบ"} (${b.pct.toFixed(0)}%)</p></div>
-                    <button onclick="data.budgets=data.budgets.filter(x=>x.id!=='${b.id}');saveUserData();notify('ลบงบประมาณแล้ว');render();" class="text-xs text-rose-600">ลบ</button>
+                    <button onclick="deleteBudget('${b.id}')" class="text-xs text-rose-600">ลบ</button>
                   </div>
                   <div class="h-3 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden"><div class="h-full rounded-full" style="width:${Math.min(100, b.pct)}%;background:${col}"></div></div>
                   <div class="grid grid-cols-3 text-xs tabular-nums">
@@ -1268,6 +1293,22 @@
       data.budgets = data.budgets.filter((b) => !(b.month === ui.budgetMonth && b.category_id === catId));
       data.budgets.push({ id: uid("bdg"), month: ui.budgetMonth, category_id: catId, amount: amt, alert_threshold: 80 });
       saveUserData(); closeModal(); notify("บันทึกงบประมาณเรียบร้อยแล้ว"); render();
+    }
+
+    function deleteBudget(id) {
+      const b = data.budgets.find((x) => x.id === id);
+      if (!b) return;
+      const label = b.category_id ? (getCategory(b.category_id)?.name || "หมวดหมู่") : "งบประมาณรวมทั้งเดือน";
+      openDeleteConfirm({
+        title: "ยืนยันการลบงบประมาณ?",
+        description: `ต้องการลบงบประมาณ “${label}” วงเงิน ${formatTHB(b.amount)} หรือไม่?`,
+        warning: "รายการธุรกรรมรายจ่ายของคุณจะยังคงอยู่ตามปกติ แต่การแจ้งเตือนงบนี้จะถูกนำออก",
+        confirmLabel: "ลบงบประมาณ",
+        onConfirm: () => {
+          data.budgets = data.budgets.filter((x) => x.id !== id);
+          saveUserData(); notify("ลบงบประมาณเรียบร้อยแล้ว"); render();
+        },
+      });
     }
 
     function renderSavings() {
@@ -1342,10 +1383,19 @@
     }
 
     function deleteGoal(id) {
-      if (!confirm("ยืนยันการลบเป้าหมายการออมนี้?")) return;
-      data.savings_goals = data.savings_goals.filter((g) => g.id !== id);
-      data.savings_transactions = data.savings_transactions.filter((st) => st.goal_id !== id);
-      saveUserData(); notify("ลบเป้าหมายการออมแล้ว"); render();
+      const g = data.savings_goals.find((x) => x.id === id);
+      if (!g) return;
+      openDeleteConfirm({
+        title: "ยืนยันการลบเป้าหมายการออม?",
+        description: `ต้องการลบเป้าหมาย “${g.name}” (ออมแล้ว ${formatTHB(g.current_amount)} / ${formatTHB(g.target_amount)}) หรือไม่?`,
+        warning: "ประวัติการออมทั้งหมดที่ผูกกับเป้าหมายนี้จะถูกลบไปด้วย และไม่สามารถกู้คืนได้",
+        confirmLabel: "ลบเป้าหมาย",
+        onConfirm: () => {
+          data.savings_goals = data.savings_goals.filter((x) => x.id !== id);
+          data.savings_transactions = data.savings_transactions.filter((st) => st.goal_id !== id);
+          saveUserData(); notify("ลบเป้าหมายการออมเรียบร้อยแล้ว"); render();
+        },
+      });
     }
 
     function openSavingsTxModal(goalId, type) {
@@ -1379,15 +1429,25 @@
     }
 
     function deleteSavingsTx(id) {
-      const idx = data.savings_transactions.findIndex((x) => x.id === id);
-      if (idx === -1) return;
-      const st = data.savings_transactions[idx];
-      const g = data.savings_goals.find((x) => x.id === st.goal_id);
-      const rev = st.type === "deposit" ? -st.amount : st.amount;
-      if (g) g.current_amount = Math.max(0, roundMoney(g.current_amount + rev));
-      if (st.account_id) { const a = getAccount(st.account_id); if (a) a.balance = roundMoney(a.balance - rev); }
-      data.savings_transactions.splice(idx, 1);
-      saveUserData(); notify("ลบประวัติการออมและปรับยอดแล้ว"); render();
+      const st = data.savings_transactions.find((x) => x.id === id);
+      if (!st) return;
+      openDeleteConfirm({
+        title: "ยืนยันการลบประวัติการออม?",
+        description: `ต้องการลบรายการ${st.type === "deposit" ? "ฝากออม" : "ถอนเงินออม"} จำนวน ${formatTHB(st.amount)} (${formatThaiDate(st.transaction_date)}) หรือไม่?`,
+        warning: "ยอดเงินในเป้าหมายการออมและบัญชีที่เกี่ยวข้องจะถูกคำนวณคืนอัตโนมัติ",
+        confirmLabel: "ลบรายการ",
+        onConfirm: () => {
+          const idx = data.savings_transactions.findIndex((x) => x.id === id);
+          if (idx === -1) return;
+          const item = data.savings_transactions[idx];
+          const g = data.savings_goals.find((x) => x.id === item.goal_id);
+          const rev = item.type === "deposit" ? -item.amount : item.amount;
+          if (g) g.current_amount = Math.max(0, roundMoney(g.current_amount + rev));
+          if (item.account_id) { const a = getAccount(item.account_id); if (a) a.balance = roundMoney(a.balance - rev); }
+          data.savings_transactions.splice(idx, 1);
+          saveUserData(); notify("ลบประวัติการออมและปรับยอดแล้ว"); render();
+        },
+      });
     }
 
     function renderSettings() {
@@ -1478,7 +1538,35 @@
     // =========================================================================
     // MODAL & SHELL RENDER
     // =========================================================================
+    let pendingDeleteAction = null;
+    function openDeleteConfirm({ title, description, warning = "", confirmLabel = "ยืนยันการลบ", onConfirm }) {
+      pendingDeleteAction = onConfirm;
+      document.getElementById("modal-root").innerHTML = `
+        <div role="dialog" aria-modal="true" onclick="closeModal()" class="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div onclick="event.stopPropagation()" class="w-full sm:max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl">
+            <div class="flex items-start justify-between gap-3">
+              <div class="w-12 h-12 rounded-2xl bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>
+              </div>
+              <button type="button" onclick="closeModal()" class="px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold">ปิด</button>
+            </div>
+            <h3 class="text-base font-bold text-slate-900 dark:text-white mt-4">${esc(title)}</h3>
+            <p class="text-sm text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">${esc(description)}</p>
+            ${warning ? `<p class="mt-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200/80 dark:border-rose-900 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">${esc(warning)}</p>` : ""}
+            <div class="flex gap-2.5 mt-6">
+              <button type="button" onclick="closeModal()" class="flex-1 min-h-[46px] rounded-2xl border border-slate-200 dark:border-slate-700 text-sm font-semibold hover:bg-slate-100 dark:hover:bg-slate-800">ยกเลิก</button>
+              <button type="button" onclick="runPendingDelete()" class="flex-1 min-h-[46px] rounded-2xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold shadow-sm shadow-rose-600/20">${esc(confirmLabel)}</button>
+            </div>
+          </div>
+        </div>`;
+    }
+    function runPendingDelete() {
+      const fn = pendingDeleteAction;
+      closeModal();
+      if (typeof fn === "function") fn();
+    }
     function openModal(title, bodyHtml) {
+      pendingDeleteAction = null;
       document.getElementById("modal-root").innerHTML = `
         <div onclick="closeModal()" class="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div onclick="event.stopPropagation()" class="w-full sm:max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl max-h-[90dvh] overflow-y-auto">
@@ -1487,7 +1575,8 @@
           </div>
         </div>`;
     }
-    function closeModal() { document.getElementById("modal-root").innerHTML = ""; }
+    function closeModal() { pendingDeleteAction = null; document.getElementById("modal-root").innerHTML = ""; }
+    window.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
     function nav(p) { if (p !== "add") { ui.editingTxId = null; ui.addReceipt = null; } ui.page = p; ui.mobileMenuOpen = false; render(); window.scrollTo(0, 0); }
     function goAdd(t) { ui.editingTxId = null; ui.addReceipt = null; ui.addType = t; nav("add"); }
 
