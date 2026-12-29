@@ -1,10 +1,16 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import Link from "next/link";
 import { CheckCircle2, CreditCard, Edit3, Plus, Trash2, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { ConfirmDeleteModal } from "@/components/ConfirmDeleteModal";
 import { apiRequest, useFinance } from "@/components/FinanceProvider";
+import {
+  computeDebtExpenseSync,
+  getDebtExpenseTitles,
+  type SyncedDebtTxEntry,
+} from "@/lib/debt-sync";
 import { formatTHB, formatThaiDate, getTodayISO, roundMoney } from "@/lib/format";
 import type { Debt, DebtPayment, DebtType } from "@/types/finance";
 
@@ -16,6 +22,10 @@ const DEBT_TYPE_META: Record<DebtType, { label: string; color: string }> = {
   other: { label: "หนี้สินอื่น ๆ", color: "#475569" },
 };
 
+type CombinedPayment =
+  | (DebtPayment & { source: "manual" })
+  | SyncedDebtTxEntry;
+
 export default function DebtsPage() {
   const {
     debts,
@@ -24,6 +34,7 @@ export default function DebtsPage() {
     transactions,
     titlePresets,
     accountMap,
+    categoryMap,
     refresh,
     notify,
   } = useFinance();
@@ -55,6 +66,16 @@ export default function DebtsPage() {
   const [deletePaymentTarget, setDeletePaymentTarget] = useState<DebtPayment | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  const debtSync = useMemo(
+    () => computeDebtExpenseSync(debts, transactions, categoryMap),
+    [debts, transactions, categoryMap]
+  );
+
+  const debtExpenseTitles = useMemo(
+    () => getDebtExpenseTitles(transactions, categoryMap),
+    [transactions, categoryMap]
+  );
+
   const existingPeople = useMemo(() => {
     const set = new Set<string>();
     transactions.forEach((t) => {
@@ -71,32 +92,62 @@ export default function DebtsPage() {
 
   const debtMap = useMemo(() => new Map(debts.map((d) => [d.id, d])), [debts]);
 
+  const enrichedDebts = useMemo(() => {
+    return debts.map((d) => {
+      const bucket = debtSync.byDebtId.get(d.id);
+      const txPaid = bucket?.txPaid ?? 0;
+      const matchedCount = bucket?.matchedTxs.length ?? 0;
+      const effectivePaid = roundMoney(d.paid_amount + txPaid);
+      const remaining = Math.max(0, roundMoney(d.total_amount - effectivePaid));
+      const pct = d.total_amount > 0 ? Math.min(100, (effectivePaid / d.total_amount) * 100) : 0;
+      const isPaidOff = remaining <= 0.009;
+      return {
+        debt: d,
+        txPaid,
+        matchedCount,
+        effectivePaid,
+        remaining,
+        pct,
+        isPaidOff,
+      };
+    });
+  }, [debts, debtSync]);
+
   const summary = useMemo(() => {
-    const total = roundMoney(debts.reduce((s, d) => s + d.total_amount, 0));
-    const paid = roundMoney(debts.reduce((s, d) => s + d.paid_amount, 0));
-    const remaining = roundMoney(
-      debts.reduce((s, d) => s + Math.max(0, roundMoney(d.total_amount - d.paid_amount)), 0)
-    );
+    const total = roundMoney(enrichedDebts.reduce((s, x) => s + x.debt.total_amount, 0));
+    const paid = roundMoney(enrichedDebts.reduce((s, x) => s + x.effectivePaid, 0));
+    const syncedTxPaid = roundMoney(enrichedDebts.reduce((s, x) => s + x.txPaid, 0));
+    const remaining = roundMoney(enrichedDebts.reduce((s, x) => s + x.remaining, 0));
     const pct = total > 0 ? Math.min(100, (paid / total) * 100) : 0;
-    const activeCount = debts.filter((d) => d.paid_amount < d.total_amount - 0.009).length;
+    const activeCount = enrichedDebts.filter((x) => !x.isPaidOff).length;
     return {
       total,
       paid,
+      syncedTxPaid,
+      syncedCount: debtSync.matchedAll.length,
       remaining,
       pct,
       activeCount,
-      paidOffCount: debts.length - activeCount,
+      paidOffCount: enrichedDebts.length - activeCount,
     };
-  }, [debts]);
+  }, [enrichedDebts, debtSync.matchedAll.length]);
 
   const visibleDebts = useMemo(() => {
-    return debts.filter((d) => {
-      const isPaidOff = d.paid_amount >= d.total_amount - 0.009;
-      if (filter === "active") return !isPaidOff;
-      if (filter === "paid_off") return isPaidOff;
+    return enrichedDebts.filter((x) => {
+      if (filter === "active") return !x.isPaidOff;
+      if (filter === "paid_off") return x.isPaidOff;
       return true;
     });
-  }, [debts, filter]);
+  }, [enrichedDebts, filter]);
+
+  const combinedPayments = useMemo<CombinedPayment[]>(() => {
+    const manual: CombinedPayment[] = debtPayments.map((p) => ({ ...p, source: "manual" }));
+    return [...manual, ...debtSync.matchedAll].sort(
+      (a, b) =>
+        b.payment_date.localeCompare(a.payment_date) ||
+        b.created_at.localeCompare(a.created_at)
+    );
+  }, [debtPayments, debtSync.matchedAll]);
 
   const openCreateDebt = () => {
     setEditingDebt(null);
@@ -141,7 +192,10 @@ export default function DebtsPage() {
         total_amount: total,
         paid_amount: Number.isFinite(paid) && paid >= 0 ? paid : 0,
         due_date: dueDate || null,
-        interest_rate: interestRate !== "" && Number.isFinite(Number(interestRate)) ? Number(interestRate) : null,
+        interest_rate:
+          interestRate !== "" && Number.isFinite(Number(interestRate))
+            ? Number(interestRate)
+            : null,
         note: note.trim(),
       };
       if (editingDebt) {
@@ -194,7 +248,11 @@ export default function DebtsPage() {
           note: payNote.trim(),
         }),
       });
-      const nextRem = Math.max(0, roundMoney(payDebtTarget.total_amount - (payDebtTarget.paid_amount + amt)));
+      const txPaid = debtSync.byDebtId.get(payDebtTarget.id)?.txPaid ?? 0;
+      const nextRem = Math.max(
+        0,
+        roundMoney(payDebtTarget.total_amount - (payDebtTarget.paid_amount + txPaid + amt))
+      );
       setPayDebtTarget(null);
       await refresh(true);
       notify(
@@ -240,13 +298,34 @@ export default function DebtsPage() {
   };
 
   const payRemaining = payDebtTarget
-    ? Math.max(0, roundMoney(payDebtTarget.total_amount - payDebtTarget.paid_amount))
+    ? Math.max(
+        0,
+        roundMoney(
+          payDebtTarget.total_amount -
+            (payDebtTarget.paid_amount + (debtSync.byDebtId.get(payDebtTarget.id)?.txPaid ?? 0))
+        )
+      )
+    : 0;
+
+  const editingDebtTxPaid = editingDebt
+    ? debtSync.byDebtId.get(editingDebt.id)?.txPaid ?? 0
+    : 0;
+
+  const deleteDebtRemaining = deleteDebtTarget
+    ? Math.max(
+        0,
+        roundMoney(
+          deleteDebtTarget.total_amount -
+            (deleteDebtTarget.paid_amount +
+              (debtSync.byDebtId.get(deleteDebtTarget.id)?.txPaid ?? 0))
+        )
+      )
     : 0;
 
   return (
     <AppShell
       title="หนี้สิน"
-      subtitle="ติดตามยอดหนี้ทั้งหมด ยอดที่จ่ายไปแล้ว และยอดคงเหลือ"
+      subtitle="ติดตามยอดหนี้ทั้งหมด ยอดที่จ่ายไปแล้ว และยอดคงเหลือ (ซิงก์จากรายจ่ายหมวดหนี้สินอัตโนมัติ)"
       headerAction={
         <button
           type="button"
@@ -313,6 +392,21 @@ export default function DebtsPage() {
               </p>
             </div>
           </div>
+
+          {summary.syncedCount > 0 ? (
+            <div className="mt-3 rounded-2xl bg-white/15 px-3.5 py-2 text-[11px] text-rose-50 flex items-center justify-between gap-2">
+              <span>
+                ดึงยอดอัตโนมัติจากรายจ่ายหมวด “หนี้สิน” แล้ว {summary.syncedCount} รายการ
+              </span>
+              <span className="font-bold tabular-nums text-emerald-200 shrink-0">
+                {formatTHB(summary.syncedTxPaid)}
+              </span>
+            </div>
+          ) : (
+            <p className="mt-3 text-[11px] text-rose-100/90">
+              เคล็ดลับ: เมื่อบันทึกรายจ่ายในหมวด “หนี้สิน” ที่มีชื่อรายการตรงกับชื่อหนี้สินด้านล่าง ระบบจะดึงยอดมาหักหนี้ให้อัตโนมัติทันที
+            </p>
+          )}
         </div>
 
         {/* Filter Tabs */}
@@ -365,173 +459,194 @@ export default function DebtsPage() {
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {visibleDebts.map((d) => {
-              const remaining = Math.max(0, roundMoney(d.total_amount - d.paid_amount));
-              const pct = d.total_amount > 0 ? Math.min(100, (d.paid_amount / d.total_amount) * 100) : 0;
-              const isPaidOff = remaining <= 0.009;
-              const meta = DEBT_TYPE_META[d.type] || DEBT_TYPE_META.other;
-              const subtitle = [
-                d.creditor ? `เจ้าหนี้: ${d.creditor}` : "",
-                d.due_date ? `ครบกำหนด: ${formatThaiDate(d.due_date)}` : "",
-                d.interest_rate != null ? `ดอกเบี้ย ${d.interest_rate}%` : "",
-              ]
-                .filter(Boolean)
-                .join(" • ");
+            {visibleDebts.map(
+              ({ debt: d, txPaid, matchedCount, effectivePaid, remaining, pct, isPaidOff }) => {
+                const meta = DEBT_TYPE_META[d.type] || DEBT_TYPE_META.other;
+                const subtitle = [
+                  d.creditor ? `เจ้าหนี้: ${d.creditor}` : "",
+                  d.due_date ? `ครบกำหนด: ${formatThaiDate(d.due_date)}` : "",
+                  d.interest_rate != null ? `ดอกเบี้ย ${d.interest_rate}%` : "",
+                ]
+                  .filter(Boolean)
+                  .join(" • ");
 
-              return (
-                <div
-                  key={d.id}
-                  className={`rounded-3xl bg-white dark:bg-slate-900 border ${
-                    isPaidOff
-                      ? "border-emerald-300/80 dark:border-emerald-800"
-                      : "border-slate-200/80 dark:border-slate-800"
-                  } p-5 space-y-3.5`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span
-                          className="px-2 py-0.5 rounded-full text-[10px] font-semibold text-white"
-                          style={{ backgroundColor: meta.color }}
+                return (
+                  <div
+                    key={d.id}
+                    className={`rounded-3xl bg-white dark:bg-slate-900 border ${
+                      isPaidOff
+                        ? "border-emerald-300/80 dark:border-emerald-800"
+                        : "border-slate-200/80 dark:border-slate-800"
+                    } p-5 space-y-3.5`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span
+                            className="px-2 py-0.5 rounded-full text-[10px] font-semibold text-white"
+                            style={{ backgroundColor: meta.color }}
+                          >
+                            {meta.label}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                              isPaidOff
+                                ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"
+                                : "bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300"
+                            }`}
+                          >
+                            {isPaidOff ? "ปิดหนี้แล้ว" : "กำลังผ่อน"}
+                          </span>
+                          {matchedCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
+                              ซิงก์จากรายจ่าย {matchedCount} ครั้ง
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="text-base font-bold text-slate-900 dark:text-white mt-1.5 truncate">
+                          {d.name}
+                        </h3>
+                        {subtitle && (
+                          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                            {subtitle}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openEditDebt(d)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-500/15"
+                          aria-label="แก้ไขหนี้สิน"
                         >
-                          {meta.label}
-                        </span>
+                          <Edit3 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteDebtTarget(d)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/15"
+                          aria-label="ลบหนี้สิน"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between text-xs mb-1">
+                        <span className="text-slate-500">ชำระคืนแล้ว</span>
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                            isPaidOff
-                              ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"
-                              : "bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300"
+                          className={`font-bold tabular-nums ${
+                            isPaidOff ? "text-emerald-600" : "text-blue-600 dark:text-blue-400"
                           }`}
                         >
-                          {isPaidOff ? "ปิดหนี้แล้ว" : "กำลังผ่อน"}
+                          {pct.toFixed(1)}%
                         </span>
                       </div>
-                      <h3 className="text-base font-bold text-slate-900 dark:text-white mt-1.5 truncate">
-                        {d.name}
-                      </h3>
-                      {subtitle && (
-                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                          {subtitle}
+                      <div className="h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{
+                            width: `${pct}%`,
+                            backgroundColor: isPaidOff ? "#059669" : meta.color,
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 rounded-2xl bg-slate-50 dark:bg-slate-800/70 p-3 text-center">
+                      <div>
+                        <p className="text-[11px] text-slate-500">หนี้ทั้งหมด</p>
+                        <p className="text-xs sm:text-sm font-bold tabular-nums mt-0.5 text-slate-900 dark:text-white">
+                          {formatTHB(d.total_amount)}
                         </p>
-                      )}
+                      </div>
+                      <div className="border-x border-slate-200/80 dark:border-slate-700/80">
+                        <p className="text-[11px] text-slate-500">จ่ายไปแล้ว</p>
+                        <p className="text-xs sm:text-sm font-bold tabular-nums text-emerald-600 dark:text-emerald-400 mt-0.5">
+                          {formatTHB(effectivePaid)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-slate-500">คงเหลือ</p>
+                        <p
+                          className={`text-xs sm:text-sm font-bold tabular-nums mt-0.5 ${
+                            isPaidOff ? "text-emerald-600" : "text-rose-600 dark:text-rose-400"
+                          }`}
+                        >
+                          {formatTHB(remaining)}
+                        </p>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
+
+                    {txPaid > 0 && (
+                      <p className="text-[11px] text-blue-700 dark:text-blue-300 bg-blue-50/80 dark:bg-blue-500/10 rounded-xl px-3 py-1.5">
+                        ดึงจากรายจ่ายหมวดหนี้สินอัตโนมัติ:{" "}
+                        <strong className="tabular-nums">{formatTHB(txPaid)}</strong> (
+                        {matchedCount} รายการ)
+                      </p>
+                    )}
+
+                    {d.note && (
+                      <p className="text-xs text-slate-500 bg-slate-50 dark:bg-slate-800/50 rounded-xl px-3 py-2">
+                        {d.note}
+                      </p>
+                    )}
+
+                    {isPaidOff ? (
+                      <div className="min-h-[42px] rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-semibold flex items-center justify-center gap-1.5">
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>ชำระครบเรียบร้อยแล้ว</span>
+                      </div>
+                    ) : (
                       <button
                         type="button"
-                        onClick={() => openEditDebt(d)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-500/15"
-                        aria-label="แก้ไขหนี้สิน"
+                        onClick={() => openPayModal(d)}
+                        className="w-full min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm"
                       >
-                        <Edit3 className="w-4 h-4" />
+                        + บันทึกจ่ายหนี้
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeleteDebtTarget(d)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/15"
-                        aria-label="ลบหนี้สิน"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
+                    )}
                   </div>
-
-                  <div>
-                    <div className="flex items-center justify-between text-xs mb-1">
-                      <span className="text-slate-500">ชำระคืนแล้ว</span>
-                      <span
-                        className={`font-bold tabular-nums ${
-                          isPaidOff ? "text-emerald-600" : "text-blue-600 dark:text-blue-400"
-                        }`}
-                      >
-                        {pct.toFixed(1)}%
-                      </span>
-                    </div>
-                    <div className="h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                      <div
-                        className="h-full rounded-full transition-all"
-                        style={{
-                          width: `${pct}%`,
-                          backgroundColor: isPaidOff ? "#059669" : meta.color,
-                        }}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2 rounded-2xl bg-slate-50 dark:bg-slate-800/70 p-3 text-center">
-                    <div>
-                      <p className="text-[11px] text-slate-500">หนี้ทั้งหมด</p>
-                      <p className="text-xs sm:text-sm font-bold tabular-nums mt-0.5 text-slate-900 dark:text-white">
-                        {formatTHB(d.total_amount)}
-                      </p>
-                    </div>
-                    <div className="border-x border-slate-200/80 dark:border-slate-700/80">
-                      <p className="text-[11px] text-slate-500">จ่ายไปแล้ว</p>
-                      <p className="text-xs sm:text-sm font-bold tabular-nums text-emerald-600 dark:text-emerald-400 mt-0.5">
-                        {formatTHB(d.paid_amount)}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[11px] text-slate-500">คงเหลือ</p>
-                      <p
-                        className={`text-xs sm:text-sm font-bold tabular-nums mt-0.5 ${
-                          isPaidOff ? "text-emerald-600" : "text-rose-600 dark:text-rose-400"
-                        }`}
-                      >
-                        {formatTHB(remaining)}
-                      </p>
-                    </div>
-                  </div>
-
-                  {d.note && (
-                    <p className="text-xs text-slate-500 bg-slate-50 dark:bg-slate-800/50 rounded-xl px-3 py-2">
-                      {d.note}
-                    </p>
-                  )}
-
-                  {isPaidOff ? (
-                    <div className="min-h-[42px] rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-semibold flex items-center justify-center gap-1.5">
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>ชำระครบเรียบร้อยแล้ว</span>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => openPayModal(d)}
-                      className="w-full min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm"
-                    >
-                      + บันทึกจ่ายหนี้
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+                );
+              }
+            )}
           </div>
         )}
 
-        {/* Payment History */}
+        {/* Payment History (Manual + Auto-synced) */}
         <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5">
           <h2 className="text-sm font-bold text-slate-900 dark:text-white mb-3">
-            ประวัติการจ่ายหนี้ ({debtPayments.length})
+            ประวัติการจ่ายหนี้ ({combinedPayments.length})
           </h2>
-          {debtPayments.length === 0 ? (
+          {combinedPayments.length === 0 ? (
             <p className="text-xs text-slate-400 text-center py-6">ยังไม่มีประวัติการจ่ายหนี้</p>
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {debtPayments.slice(0, 30).map((p) => {
+              {combinedPayments.slice(0, 40).map((p) => {
                 const d = debtMap.get(p.debt_id);
                 const acc = p.account_id ? accountMap.get(p.account_id) : null;
+                const isSynced = p.source === "transaction";
                 return (
                   <div
                     key={p.id}
                     className="py-3 flex items-center justify-between gap-2 text-xs"
                   >
                     <div className="min-w-0">
-                      <p className="font-semibold text-sm text-slate-900 dark:text-white truncate">
-                        {d?.name || "รายการหนี้ที่ถูกลบ"}
-                      </p>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <p className="font-semibold text-sm text-slate-900 dark:text-white truncate">
+                          {isSynced ? p.title : d?.name || "รายการหนี้ที่ถูกลบ"}
+                        </p>
+                        {isSynced && (
+                          <span className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 text-[10px] font-semibold">
+                            ดึงจากรายจ่าย
+                          </span>
+                        )}
+                      </div>
                       <p className="text-slate-500 truncate">
                         {formatThaiDate(p.payment_date)}
                         {acc ? ` • หักจาก ${acc.name}` : ""}
+                        {isSynced && p.person_name ? ` • ${p.person_name}` : ""}
                         {p.note ? ` • ${p.note}` : ""}
                       </p>
                     </div>
@@ -539,13 +654,22 @@ export default function DebtsPage() {
                       <span className="font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
                         จ่าย {formatTHB(p.amount)}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => setDeletePaymentTarget(p)}
-                        className="px-2 py-1 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/15 font-semibold"
-                      >
-                        ลบ
-                      </button>
+                      {isSynced ? (
+                        <Link
+                          href="/transactions"
+                          className="px-2 py-1 rounded-lg text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-500/15 font-semibold"
+                        >
+                          ดูรายการ
+                        </Link>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setDeletePaymentTarget(p)}
+                          className="px-2 py-1 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/15 font-semibold"
+                        >
+                          ลบ
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -600,6 +724,7 @@ export default function DebtsPage() {
                 <label className="block text-xs font-semibold mb-1">ชื่อรายการหนี้สิน *</label>
                 <input
                   type="text"
+                  list="debt-expense-title-list"
                   required
                   maxLength={120}
                   value={name}
@@ -607,6 +732,34 @@ export default function DebtsPage() {
                   placeholder="เช่น บัตรเครดิตกสิกร, ผ่อนรถยนต์, ยืมคุณแม่"
                   className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
                 />
+                <datalist id="debt-expense-title-list">
+                  {debtExpenseTitles.map((t) => (
+                    <option key={t} value={t} />
+                  ))}
+                </datalist>
+                {debtExpenseTitles.length > 0 ? (
+                  <div className="mt-2 space-y-1">
+                    <p className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">
+                      ดึงชื่อจากรายจ่ายหมวด “หนี้สิน” ที่มีอยู่แล้ว (เพื่อให้ซิงก์ยอดอัตโนมัติ):
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {debtExpenseTitles.slice(0, 8).map((t) => (
+                        <button
+                          key={t}
+                          type="button"
+                          onClick={() => setName(t)}
+                          className="px-2.5 py-1 rounded-full bg-blue-50 hover:bg-blue-100 dark:bg-blue-500/15 dark:hover:bg-blue-500/25 text-blue-700 dark:text-blue-300 text-[11px] font-medium"
+                        >
+                          {t}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    ตั้งชื่อให้ตรงกับชื่อรายการในหมวด “หนี้สิน” เพื่อดึงยอดจ่ายมาหักอัตโนมัติ
+                  </p>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-semibold mb-1">
@@ -677,6 +830,12 @@ export default function DebtsPage() {
                   />
                 </div>
               </div>
+              {editingDebtTxPaid > 0 && (
+                <p className="text-[11px] text-blue-600 dark:text-blue-400">
+                  มียอดที่ดึงอัตโนมัติจากรายจ่ายหมวดหนี้สินเพิ่มอีก {formatTHB(editingDebtTxPaid)}{" "}
+                  (รวมในยอดจ่ายไปแล้วโดยอัตโนมัติ)
+                </p>
+              )}
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label className="block text-xs font-semibold mb-1">วันครบกำหนดชำระ</label>
@@ -760,6 +919,9 @@ export default function DebtsPage() {
                   {formatTHB(payRemaining)}
                 </span>
               </div>
+              <p className="text-[11px] text-blue-600 dark:text-blue-400 bg-blue-50/70 dark:bg-blue-500/10 rounded-xl px-3 py-2">
+                หมายเหตุ: หากคุณบันทึกรายจ่ายในหมวด “หนี้สิน” ชื่อ “{payDebtTarget.name}” ไว้แล้ว ระบบจะดึงยอดมาหักให้เองโดยไม่ต้องบันทึกซ้ำในหน้านี้
+              </p>
               <div>
                 <label className="block text-xs font-semibold mb-1">จำนวนเงินที่จ่าย (บาท) *</label>
                 <input
@@ -854,11 +1016,11 @@ export default function DebtsPage() {
         description={
           deleteDebtTarget
             ? `หนี้ทั้งหมด ${formatTHB(deleteDebtTarget.total_amount)} (คงเหลือ ${formatTHB(
-                Math.max(0, roundMoney(deleteDebtTarget.total_amount - deleteDebtTarget.paid_amount))
+                deleteDebtRemaining
               )}) ต้องการลบรายการนี้ใช่หรือไม่?`
             : ""
         }
-        warning="ประวัติการจ่ายหนี้ที่ผูกกับรายการนี้จะถูกลบไปด้วย และไม่สามารถกู้คืนได้"
+        warning="ประวัติการจ่ายหนี้ที่บันทึกในหน้านี้จะถูกลบไปด้วย (รายการรายจ่ายในหน้าธุรกรรมจะยังคงอยู่ตามปกติ)"
         confirmLabel="ลบหนี้สิน"
         loading={deleting}
         onConfirm={handleConfirmDeleteDebt}

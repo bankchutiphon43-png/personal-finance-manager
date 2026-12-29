@@ -20,8 +20,9 @@ import {
 import { ConfirmDeleteModal } from "@/components/ConfirmDeleteModal";
 import { apiRequest, useFinance } from "@/components/FinanceProvider";
 import { IconGlyph } from "@/components/IconGlyph";
-import { formatTHB, getTodayISO } from "@/lib/format";
-import type { TitlePreset, Transaction, TransactionType } from "@/types/finance";
+import { computeDebtExpenseSync, isDebtCategory } from "@/lib/debt-sync";
+import { formatTHB, getTodayISO, roundMoney } from "@/lib/format";
+import type { Debt, TitlePreset, Transaction, TransactionType } from "@/types/finance";
 
 async function compressImageToDataUrl(file: File): Promise<string> {
   if (!file.type.startsWith("image/")) {
@@ -79,7 +80,7 @@ export function TransactionForm({
   onSuccess?: () => void;
   onCancel?: () => void;
 }) {
-  const { accounts, categories, transactions, titlePresets, categoryMap, refresh, notify } =
+  const { accounts, categories, transactions, titlePresets, debts, categoryMap, refresh, notify } =
     useFinance();
 
   const [type, setType] = useState<TransactionType>(initialTx?.type ?? defaultType);
@@ -121,6 +122,15 @@ export function TransactionForm({
     [titlePresets, type]
   );
 
+  const activeDebts = useMemo(() => {
+    if (type !== "expense" || debts.length === 0) return [];
+    const sync = computeDebtExpenseSync(debts, transactions, categoryMap);
+    return debts.filter((d) => {
+      const effPaid = roundMoney(d.paid_amount + (sync.byDebtId.get(d.id)?.txPaid ?? 0));
+      return effPaid < d.total_amount - 0.009;
+    });
+  }, [type, debts, transactions, categoryMap]);
+
   const allPeople = useMemo(() => {
     const seen = new Set<string>();
     const list: string[] = [];
@@ -138,8 +148,15 @@ export function TransactionForm({
         list.push(p);
       }
     }
+    for (const d of debts) {
+      const p = d.creditor?.trim();
+      if (p && !seen.has(p)) {
+        seen.add(p);
+        list.push(p);
+      }
+    }
     return list;
-  }, [transactions, titlePresets]);
+  }, [transactions, titlePresets, debts]);
 
   const recentPeople = useMemo(() => allPeople.slice(0, 8), [allPeople]);
 
@@ -175,6 +192,18 @@ export function TransactionForm({
       setPersonName(preset.person_name);
     }
     notify(`เลือก “${preset.title}” แล้ว`, "info");
+  };
+
+  const applyDebtQuickFill = (debt: Debt) => {
+    setTitle(debt.name);
+    setDuplicateWarning(false);
+    const debtCat = categories.find((c) => c.type === "expense" && isDebtCategory(c));
+    if (debtCat) setCategoryId(debtCat.id);
+    if (debt.creditor) setPersonName(debt.creditor);
+    notify(
+      `เลือกจ่ายหนี้ “${debt.name}” (หมวดหนี้สิน) แล้ว — จะซิงก์ยอดเข้าหน้าหนี้สินอัตโนมัติ`,
+      "info"
+    );
   };
 
   const handleQuickSavePreset = async () => {
@@ -529,6 +558,9 @@ export function TransactionForm({
               {typePresets.map((p) => (
                 <option key={p.id} value={p.title} />
               ))}
+              {activeDebts.map((d) => (
+                <option key={`debt-${d.id}`} value={d.name} />
+              ))}
             </datalist>
 
             {typePresets.length > 0 ? (
@@ -556,6 +588,33 @@ export function TransactionForm({
               <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-1.5">
                 พิมพ์ชื่อรายการแล้วกด “บันทึก” หรือกด “จัดการรายการล่วงหน้า” เพื่อเพิ่มรายการที่ใช้บ่อยไว้ดึงมาใช้ได้ใน 1 แตะ
               </p>
+            )}
+
+            {activeDebts.length > 0 && (
+              <div className="mt-2.5 pt-2.5 border-t border-slate-100 dark:border-slate-800">
+                <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 mb-1.5">
+                  จ่ายหนี้สิน (เลือกเพื่อตัดยอดในหน้าหนี้สินอัตโนมัติ):
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {activeDebts.map((d) => {
+                    const isSelected = title.trim().toLowerCase() === d.name.toLowerCase();
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => applyDebtQuickFill(d)}
+                        className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors ${
+                          isSelected
+                            ? "bg-rose-600 text-white"
+                            : "bg-rose-50 hover:bg-rose-100 dark:bg-rose-500/15 dark:hover:bg-rose-500/25 text-rose-700 dark:text-rose-300"
+                        }`}
+                      >
+                        {d.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             )}
           </div>
 
