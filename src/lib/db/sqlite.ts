@@ -137,6 +137,35 @@ export function getSqliteDb(): DatabaseSync {
 
     CREATE INDEX IF NOT EXISTS idx_title_presets_user_type
       ON title_presets(user_id, type, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS debts (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      type TEXT NOT NULL DEFAULT 'credit_card' CHECK (type IN ('credit_card', 'installment', 'loan', 'personal', 'other')),
+      creditor TEXT NOT NULL DEFAULT '',
+      total_amount REAL NOT NULL CHECK (total_amount > 0),
+      paid_amount REAL NOT NULL DEFAULT 0 CHECK (paid_amount >= 0),
+      due_date TEXT,
+      interest_rate REAL,
+      note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS debt_payments (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      debt_id TEXT NOT NULL REFERENCES debts(id) ON DELETE CASCADE,
+      account_id TEXT REFERENCES accounts(id) ON DELETE SET NULL,
+      amount REAL NOT NULL CHECK (amount > 0),
+      payment_date TEXT NOT NULL,
+      note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_debt_payments_user_debt
+      ON debt_payments(user_id, debt_id, payment_date DESC);
   `);
 
   // Safe migration for existing SQLite databases created before person_name existed

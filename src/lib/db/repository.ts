@@ -9,6 +9,9 @@ import type {
   Budget,
   Category,
   CategoryType,
+  Debt,
+  DebtPayment,
+  DebtType,
   SavingsGoal,
   SavingsTransaction,
   SavingsTxType,
@@ -1293,6 +1296,369 @@ export async function deleteTitlePreset(userId: string, id: string): Promise<voi
 }
 
 // ============================================================================
+// DEBTS & DEBT PAYMENTS
+// ============================================================================
+
+function mapSqliteDebt(row: Record<string, unknown>): Debt {
+  return {
+    id: String(row.id),
+    user_id: String(row.user_id),
+    name: String(row.name),
+    type: (row.type as DebtType) || "credit_card",
+    creditor: String(row.creditor ?? ""),
+    total_amount: roundMoney(Number(row.total_amount)),
+    paid_amount: roundMoney(Number(row.paid_amount ?? 0)),
+    due_date: row.due_date ? String(row.due_date) : null,
+    interest_rate:
+      row.interest_rate === null || row.interest_rate === undefined
+        ? null
+        : Number(row.interest_rate),
+    note: String(row.note ?? ""),
+    created_at: String(row.created_at),
+    updated_at: String(row.updated_at),
+  };
+}
+
+function mapSqliteDebtPayment(row: Record<string, unknown>): DebtPayment {
+  return {
+    id: String(row.id),
+    user_id: String(row.user_id),
+    debt_id: String(row.debt_id),
+    account_id: row.account_id ? String(row.account_id) : null,
+    amount: roundMoney(Number(row.amount)),
+    payment_date: String(row.payment_date),
+    note: String(row.note ?? ""),
+    created_at: String(row.created_at),
+  };
+}
+
+export async function listDebts(userId: string): Promise<Debt[]> {
+  if (isSupabaseConfigured()) {
+    const sb = await createSupabaseServerClient();
+    const { data, error } = await sb
+      .from("debts")
+      .select("*")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false });
+    if (error) throw new Error(error.message);
+    return (data ?? []).map((d) => ({
+      ...d,
+      creditor: String(d.creditor ?? ""),
+      total_amount: roundMoney(Number(d.total_amount)),
+      paid_amount: roundMoney(Number(d.paid_amount ?? 0)),
+      interest_rate: d.interest_rate == null ? null : Number(d.interest_rate),
+      note: String(d.note ?? ""),
+    })) as Debt[];
+  }
+  const db = getSqliteDb();
+  const rows = db
+    .prepare("SELECT * FROM debts WHERE user_id = ? ORDER BY created_at DESC")
+    .all(userId) as Record<string, unknown>[];
+  return rows.map(mapSqliteDebt);
+}
+
+export async function createDebt(
+  userId: string,
+  input: {
+    name: string;
+    type: DebtType;
+    creditor?: string;
+    total_amount: number;
+    paid_amount?: number;
+    due_date?: string | null;
+    interest_rate?: number | null;
+    note?: string;
+  }
+): Promise<Debt> {
+  const totalAmount = roundMoney(input.total_amount);
+  const paidAmount = Math.max(0, roundMoney(input.paid_amount ?? 0));
+  const dueDate = input.due_date || null;
+  const interestRate = input.interest_rate ?? null;
+
+  if (isSupabaseConfigured()) {
+    const sb = await createSupabaseServerClient();
+    const { data, error } = await sb
+      .from("debts")
+      .insert({
+        user_id: userId,
+        name: input.name.trim(),
+        type: input.type,
+        creditor: (input.creditor ?? "").trim(),
+        total_amount: totalAmount,
+        paid_amount: paidAmount,
+        due_date: dueDate,
+        interest_rate: interestRate,
+        note: (input.note ?? "").trim(),
+      })
+      .select("*")
+      .single();
+    if (error || !data) throw new Error(error?.message || "เพิ่มรายการหนี้สินไม่สำเร็จ");
+    return {
+      ...data,
+      creditor: String(data.creditor ?? ""),
+      total_amount: roundMoney(Number(data.total_amount)),
+      paid_amount: roundMoney(Number(data.paid_amount ?? 0)),
+      interest_rate: data.interest_rate == null ? null : Number(data.interest_rate),
+      note: String(data.note ?? ""),
+    } as Debt;
+  }
+
+  const db = getSqliteDb();
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO debts (id, user_id, name, type, creditor, total_amount, paid_amount, due_date, interest_rate, note, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    userId,
+    input.name.trim(),
+    input.type,
+    (input.creditor ?? "").trim(),
+    totalAmount,
+    paidAmount,
+    dueDate,
+    interestRate,
+    (input.note ?? "").trim(),
+    now,
+    now
+  );
+  const row = db.prepare("SELECT * FROM debts WHERE id = ?").get(id) as Record<string, unknown>;
+  return mapSqliteDebt(row);
+}
+
+export async function updateDebt(
+  userId: string,
+  id: string,
+  input: {
+    name: string;
+    type: DebtType;
+    creditor?: string;
+    total_amount: number;
+    paid_amount?: number;
+    due_date?: string | null;
+    interest_rate?: number | null;
+    note?: string;
+  }
+): Promise<Debt> {
+  const totalAmount = roundMoney(input.total_amount);
+  const paidAmount = Math.max(0, roundMoney(input.paid_amount ?? 0));
+  const dueDate = input.due_date || null;
+  const interestRate = input.interest_rate ?? null;
+
+  if (isSupabaseConfigured()) {
+    const sb = await createSupabaseServerClient();
+    const { data, error } = await sb
+      .from("debts")
+      .update({
+        name: input.name.trim(),
+        type: input.type,
+        creditor: (input.creditor ?? "").trim(),
+        total_amount: totalAmount,
+        paid_amount: paidAmount,
+        due_date: dueDate,
+        interest_rate: interestRate,
+        note: (input.note ?? "").trim(),
+      })
+      .eq("id", id)
+      .eq("user_id", userId)
+      .select("*")
+      .single();
+    if (error || !data) throw new Error(error?.message || "แก้ไขรายการหนี้สินไม่สำเร็จ");
+    return {
+      ...data,
+      creditor: String(data.creditor ?? ""),
+      total_amount: roundMoney(Number(data.total_amount)),
+      paid_amount: roundMoney(Number(data.paid_amount ?? 0)),
+      interest_rate: data.interest_rate == null ? null : Number(data.interest_rate),
+      note: String(data.note ?? ""),
+    } as Debt;
+  }
+
+  const db = getSqliteDb();
+  const now = new Date().toISOString();
+  db.prepare(
+    `UPDATE debts
+     SET name = ?, type = ?, creditor = ?, total_amount = ?, paid_amount = ?, due_date = ?, interest_rate = ?, note = ?, updated_at = ?
+     WHERE id = ? AND user_id = ?`
+  ).run(
+    input.name.trim(),
+    input.type,
+    (input.creditor ?? "").trim(),
+    totalAmount,
+    paidAmount,
+    dueDate,
+    interestRate,
+    (input.note ?? "").trim(),
+    now,
+    id,
+    userId
+  );
+  const row = db
+    .prepare("SELECT * FROM debts WHERE id = ? AND user_id = ?")
+    .get(id, userId) as Record<string, unknown> | undefined;
+  if (!row) throw new Error("ไม่พบรายการหนี้สิน");
+  return mapSqliteDebt(row);
+}
+
+export async function deleteDebt(userId: string, id: string): Promise<void> {
+  if (isSupabaseConfigured()) {
+    const sb = await createSupabaseServerClient();
+    const { error } = await sb.from("debts").delete().eq("id", id).eq("user_id", userId);
+    if (error) throw new Error(error.message);
+    return;
+  }
+  const db = getSqliteDb();
+  db.prepare("DELETE FROM debts WHERE id = ? AND user_id = ?").run(id, userId);
+}
+
+export async function listDebtPayments(userId: string): Promise<DebtPayment[]> {
+  if (isSupabaseConfigured()) {
+    const sb = await createSupabaseServerClient();
+    const { data, error } = await sb
+      .from("debt_payments")
+      .select("*")
+      .eq("user_id", userId)
+      .order("payment_date", { ascending: false })
+      .order("created_at", { ascending: false });
+    if (error) throw new Error(error.message);
+    return (data ?? []).map((p) => ({
+      ...p,
+      amount: roundMoney(Number(p.amount)),
+      note: String(p.note ?? ""),
+    })) as DebtPayment[];
+  }
+  const db = getSqliteDb();
+  const rows = db
+    .prepare("SELECT * FROM debt_payments WHERE user_id = ? ORDER BY payment_date DESC, created_at DESC")
+    .all(userId) as Record<string, unknown>[];
+  return rows.map(mapSqliteDebtPayment);
+}
+
+export async function createDebtPayment(
+  userId: string,
+  input: {
+    debt_id: string;
+    account_id?: string | null;
+    amount: number;
+    payment_date: string;
+    note?: string;
+  }
+): Promise<DebtPayment> {
+  const amt = roundMoney(input.amount);
+  const accountId = input.account_id || null;
+
+  if (isSupabaseConfigured()) {
+    const sb = await createSupabaseServerClient();
+    const { data, error } = await sb
+      .from("debt_payments")
+      .insert({
+        user_id: userId,
+        debt_id: input.debt_id,
+        account_id: accountId,
+        amount: amt,
+        payment_date: input.payment_date,
+        note: (input.note ?? "").trim(),
+      })
+      .select("*")
+      .single();
+    if (error || !data) throw new Error(error?.message || "บันทึกการจ่ายหนี้ไม่สำเร็จ");
+    return {
+      ...data,
+      amount: roundMoney(Number(data.amount)),
+      note: String(data.note ?? ""),
+    } as DebtPayment;
+  }
+
+  return runInSqliteTransaction((db) => {
+    const debt = db
+      .prepare("SELECT * FROM debts WHERE id = ? AND user_id = ?")
+      .get(input.debt_id, userId) as Record<string, unknown> | undefined;
+    if (!debt) throw new Error("ไม่พบรายการหนี้สิน");
+
+    if (accountId) {
+      const acc = db
+        .prepare("SELECT id FROM accounts WHERE id = ? AND user_id = ?")
+        .get(accountId, userId);
+      if (!acc) throw new Error("ไม่พบบัญชีที่เลือก");
+    }
+
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+
+    db.prepare(
+      `INSERT INTO debt_payments (id, user_id, debt_id, account_id, amount, payment_date, note, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(id, userId, input.debt_id, accountId, amt, input.payment_date, (input.note ?? "").trim(), now);
+
+    const nextPaid = roundMoney(Number(debt.paid_amount ?? 0) + amt);
+    db.prepare("UPDATE debts SET paid_amount = ?, updated_at = ? WHERE id = ? AND user_id = ?").run(
+      nextPaid,
+      now,
+      input.debt_id,
+      userId
+    );
+
+    if (accountId) {
+      db.prepare("UPDATE accounts SET balance = ROUND(balance - ?, 2), updated_at = ? WHERE id = ?").run(
+        amt,
+        now,
+        accountId
+      );
+    }
+
+    const row = db
+      .prepare("SELECT * FROM debt_payments WHERE id = ?")
+      .get(id) as Record<string, unknown>;
+    return mapSqliteDebtPayment(row);
+  });
+}
+
+export async function deleteDebtPayment(userId: string, id: string): Promise<void> {
+  if (isSupabaseConfigured()) {
+    const sb = await createSupabaseServerClient();
+    const { error } = await sb
+      .from("debt_payments")
+      .delete()
+      .eq("id", id)
+      .eq("user_id", userId);
+    if (error) throw new Error(error.message);
+    return;
+  }
+
+  runInSqliteTransaction((db) => {
+    const row = db
+      .prepare("SELECT * FROM debt_payments WHERE id = ? AND user_id = ?")
+      .get(id, userId) as Record<string, unknown> | undefined;
+    if (!row) throw new Error("ไม่พบประวัติการจ่ายหนี้");
+    const payment = mapSqliteDebtPayment(row);
+    const now = new Date().toISOString();
+
+    const debt = db
+      .prepare("SELECT * FROM debts WHERE id = ? AND user_id = ?")
+      .get(payment.debt_id, userId) as Record<string, unknown> | undefined;
+    if (debt) {
+      const nextPaid = Math.max(0, roundMoney(Number(debt.paid_amount ?? 0) - payment.amount));
+      db.prepare("UPDATE debts SET paid_amount = ?, updated_at = ? WHERE id = ?").run(
+        nextPaid,
+        now,
+        payment.debt_id
+      );
+    }
+
+    if (payment.account_id) {
+      db.prepare("UPDATE accounts SET balance = ROUND(balance + ?, 2), updated_at = ? WHERE id = ?").run(
+        payment.amount,
+        now,
+        payment.account_id
+      );
+    }
+
+    db.prepare("DELETE FROM debt_payments WHERE id = ? AND user_id = ?").run(id, userId);
+  });
+}
+
+// ============================================================================
 // FULL BACKUP EXPORT
 // ============================================================================
 
@@ -1305,6 +1671,8 @@ export async function exportUserBackup(userId: string): Promise<BackupPayload> {
     savings_goals,
     savings_transactions,
     title_presets,
+    debts,
+    debt_payments,
   ] = await Promise.all([
     listAccounts(userId),
     listCategories(userId),
@@ -1313,6 +1681,8 @@ export async function exportUserBackup(userId: string): Promise<BackupPayload> {
     listSavingsGoals(userId),
     listSavingsTransactions(userId),
     listTitlePresets(userId),
+    listDebts(userId),
+    listDebtPayments(userId),
   ]);
 
   return {
@@ -1325,5 +1695,7 @@ export async function exportUserBackup(userId: string): Promise<BackupPayload> {
     savings_goals,
     savings_transactions,
     title_presets,
+    debts,
+    debt_payments,
   };
 }

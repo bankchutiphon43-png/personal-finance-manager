@@ -13,6 +13,7 @@ import {
   Moon,
   PiggyBank,
   Plus,
+  ReceiptText,
   RefreshCw,
   Settings,
   Sun,
@@ -32,6 +33,7 @@ export const MAIN_NAV_ITEMS = [
   { href: "/reports", label: "รายงาน", shortLabel: "รายงาน", icon: BarChart3 },
   { href: "/budgets", label: "งบประมาณ", shortLabel: "งบประมาณ", icon: Target },
   { href: "/savings", label: "เงินออม", shortLabel: "เงินออม", icon: PiggyBank },
+  { href: "/debts", label: "หนี้สิน", shortLabel: "หนี้สิน", icon: ReceiptText },
   { href: "/settings", label: "ตั้งค่า", shortLabel: "ตั้งค่า", icon: Settings },
 ] as const;
 

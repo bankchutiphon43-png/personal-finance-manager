@@ -156,3 +156,36 @@ export const titlePresetSchema = z.object({
     .max(100, "ชื่อผู้ที่เกี่ยวข้องยาวเกิน 100 ตัวอักษร")
     .default(""),
 });
+
+export const debtSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, "กรุณากรอกชื่อรายการหนี้สิน")
+    .max(120, "ชื่อรายการหนี้สินยาวเกิน 120 ตัวอักษร"),
+  type: z.enum(["credit_card", "installment", "loan", "personal", "other"]).default("credit_card"),
+  creditor: z.string().trim().max(100, "ชื่อเจ้าหนี้ยาวเกิน 100 ตัวอักษร").default(""),
+  total_amount: moneyAmount,
+  paid_amount: z
+    .number({ invalid_type_error: "ยอดที่จ่ายไปแล้วต้องเป็นตัวเลข" })
+    .finite()
+    .min(0, "ยอดที่จ่ายไปแล้วต้องไม่ติดลบ")
+    .max(9999999999.99)
+    .default(0),
+  due_date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable()
+    .optional()
+    .or(z.literal("")),
+  interest_rate: z.number().finite().min(0).max(100).nullable().optional(),
+  note: z.string().max(300, "หมายเหตุยาวเกิน 300 ตัวอักษร").default(""),
+});
+
+export const debtPaymentSchema = z.object({
+  debt_id: z.string().min(1, "กรุณาเลือกรายการหนี้สิน"),
+  account_id: z.string().nullable().optional(),
+  amount: moneyAmount,
+  payment_date: dateString,
+  note: z.string().max(300, "หมายเหตุยาวเกิน 300 ตัวอักษร").default(""),
+});

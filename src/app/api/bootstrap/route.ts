@@ -3,6 +3,8 @@ import {
   listAccounts,
   listBudgets,
   listCategories,
+  listDebtPayments,
+  listDebts,
   listSavingsGoals,
   listSavingsTransactions,
   listTitlePresets,
@@ -23,6 +25,8 @@ export async function GET() {
       savings_goals,
       savings_transactions,
       title_presets,
+      debts,
+      debt_payments,
     ] = await Promise.all([
       listAccounts(user.id),
       listCategories(user.id),
@@ -31,6 +35,8 @@ export async function GET() {
       listSavingsGoals(user.id),
       listSavingsTransactions(user.id),
       listTitlePresets(user.id),
+      listDebts(user.id),
+      listDebtPayments(user.id),
     ]);
 
     return NextResponse.json({
@@ -42,6 +48,8 @@ export async function GET() {
       savings_goals,
       savings_transactions,
       title_presets,
+      debts,
+      debt_payments,
     });
   } catch (err) {
     return handleApiError(err);

@@ -145,6 +145,37 @@ create table if not exists public.title_presets (
 create index if not exists idx_title_presets_user_type
   on public.title_presets(user_id, type, created_at desc);
 
+-- 9. DEBTS TABLE
+create table if not exists public.debts (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.users(id) on delete cascade,
+  name text not null check (char_length(trim(name)) between 1 and 120),
+  type text not null default 'credit_card' check (type in ('credit_card', 'installment', 'loan', 'personal', 'other')),
+  creditor text not null default '' check (char_length(creditor) <= 100),
+  total_amount numeric(14, 2) not null check (total_amount > 0),
+  paid_amount numeric(14, 2) not null default 0 check (paid_amount >= 0),
+  due_date date,
+  interest_rate numeric(5, 2) check (interest_rate is null or (interest_rate >= 0 and interest_rate <= 100)),
+  note text not null default '' check (char_length(note) <= 300),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 10. DEBT PAYMENTS TABLE
+create table if not exists public.debt_payments (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.users(id) on delete cascade,
+  debt_id uuid not null references public.debts(id) on delete cascade,
+  account_id uuid references public.accounts(id) on delete set null,
+  amount numeric(14, 2) not null check (amount > 0),
+  payment_date date not null default current_date,
+  note text not null default '' check (char_length(note) <= 300),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_debt_payments_user_debt
+  on public.debt_payments(user_id, debt_id, payment_date desc);
+
 -- ============================================================================
 -- TRIGGERS: UPDATED_AT, NEW USER SEEDING, AUTOMATIC BALANCE CALCULATION
 -- ============================================================================
@@ -319,6 +350,50 @@ create trigger trg_sync_savings_tx
   after insert or delete on public.savings_transactions
   for each row execute function public.sync_savings_on_transaction();
 
+drop trigger if exists trg_debts_updated_at on public.debts;
+create trigger trg_debts_updated_at before update on public.debts
+  for each row execute function public.set_updated_at();
+
+-- Automatic Debt Paid Amount & Optional Source Account Sync
+create or replace function public.sync_debt_on_payment()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if tg_op = 'INSERT' then
+    update public.debts
+    set paid_amount = greatest(0, paid_amount + new.amount)
+    where id = new.debt_id;
+
+    if new.account_id is not null then
+      update public.accounts
+      set balance = balance - new.amount
+      where id = new.account_id;
+    end if;
+    return new;
+  elsif tg_op = 'DELETE' then
+    update public.debts
+    set paid_amount = greatest(0, paid_amount - old.amount)
+    where id = old.debt_id;
+
+    if old.account_id is not null then
+      update public.accounts
+      set balance = balance + old.amount
+      where id = old.account_id;
+    end if;
+    return old;
+  end if;
+  return null;
+end;
+$$;
+
+drop trigger if exists trg_sync_debt_payment on public.debt_payments;
+create trigger trg_sync_debt_payment
+  after insert or delete on public.debt_payments
+  for each row execute function public.sync_debt_on_payment();
+
 -- ============================================================================
 -- ROW LEVEL SECURITY (RLS) POLICIES - STRICT PER-USER ISOLATION
 -- ============================================================================
@@ -331,6 +406,8 @@ alter table public.budgets enable row level security;
 alter table public.savings_goals enable row level security;
 alter table public.savings_transactions enable row level security;
 alter table public.title_presets enable row level security;
+alter table public.debts enable row level security;
+alter table public.debt_payments enable row level security;
 
 -- USERS
 create policy "users_select_own" on public.users
@@ -432,6 +509,28 @@ create policy "title_presets_update_own" on public.title_presets
     and (category_id is null or exists (select 1 from public.categories c where c.id = category_id and c.user_id = auth.uid()))
   );
 create policy "title_presets_delete_own" on public.title_presets
+  for delete using (auth.uid() = user_id);
+
+-- DEBTS
+create policy "debts_select_own" on public.debts
+  for select using (auth.uid() = user_id);
+create policy "debts_insert_own" on public.debts
+  for insert with check (auth.uid() = user_id);
+create policy "debts_update_own" on public.debts
+  for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
+create policy "debts_delete_own" on public.debts
+  for delete using (auth.uid() = user_id);
+
+-- DEBT PAYMENTS
+create policy "debt_payments_select_own" on public.debt_payments
+  for select using (auth.uid() = user_id);
+create policy "debt_payments_insert_own" on public.debt_payments
+  for insert with check (
+    auth.uid() = user_id
+    and exists (select 1 from public.debts d where d.id = debt_id and d.user_id = auth.uid())
+    and (account_id is null or exists (select 1 from public.accounts a where a.id = account_id and a.user_id = auth.uid()))
+  );
+create policy "debt_payments_delete_own" on public.debt_payments
   for delete using (auth.uid() = user_id);
 
 -- ============================================================================

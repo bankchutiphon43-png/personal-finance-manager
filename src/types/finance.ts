@@ -104,6 +104,34 @@ export interface SavingsTransaction {
   account_name?: string;
 }
 
+export type DebtType = "credit_card" | "installment" | "loan" | "personal" | "other";
+
+export interface Debt {
+  id: string;
+  user_id: string;
+  name: string;
+  type: DebtType;
+  creditor: string;
+  total_amount: number;
+  paid_amount: number;
+  due_date: string | null;
+  interest_rate: number | null;
+  note: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DebtPayment {
+  id: string;
+  user_id: string;
+  debt_id: string;
+  account_id: string | null;
+  amount: number;
+  payment_date: string;
+  note: string;
+  created_at: string;
+}
+
 export interface TitlePreset {
   id: string;
   user_id: string;
@@ -125,4 +153,6 @@ export interface BackupPayload {
   savings_goals: SavingsGoal[];
   savings_transactions: SavingsTransaction[];
   title_presets?: TitlePreset[];
+  debts?: Debt[];
+  debt_payments?: DebtPayment[];
 }

@@ -13,6 +13,8 @@ import type {
   Account,
   Budget,
   Category,
+  Debt,
+  DebtPayment,
   SavingsGoal,
   SavingsTransaction,
   ThemePreference,
@@ -41,6 +43,8 @@ interface FinanceContextValue {
   savingsGoals: SavingsGoal[];
   savingsTransactions: SavingsTransaction[];
   titlePresets: TitlePreset[];
+  debts: Debt[];
+  debtPayments: DebtPayment[];
   loading: boolean;
   error: string | null;
   theme: ThemePreference;
@@ -87,6 +91,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const [savingsGoals, setSavingsGoals] = useState<SavingsGoal[]>([]);
   const [savingsTransactions, setSavingsTransactions] = useState<SavingsTransaction[]>([]);
   const [titlePresets, setTitlePresets] = useState<TitlePreset[]>([]);
+  const [debts, setDebts] = useState<Debt[]>([]);
+  const [debtPayments, setDebtPayments] = useState<DebtPayment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [theme, setThemeState] = useState<ThemePreference>("system");
@@ -192,6 +198,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         setSavingsGoals(data.savings_goals ?? []);
         setSavingsTransactions(data.savings_transactions ?? []);
         setTitlePresets(data.title_presets ?? []);
+        setDebts(data.debts ?? []);
+        setDebtPayments(data.debt_payments ?? []);
         if (data.user?.theme) {
           setThemeState(data.user.theme);
           if (typeof window !== "undefined") {
@@ -223,6 +231,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       setSavingsGoals([]);
       setSavingsTransactions([]);
       setTitlePresets([]);
+      setDebts([]);
+      setDebtPayments([]);
       router.replace("/auth");
       notify("ออกจากระบบเรียบร้อยแล้ว", "info");
     }
@@ -241,6 +251,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       savingsGoals,
       savingsTransactions,
       titlePresets,
+      debts,
+      debtPayments,
       loading,
       error,
       theme,
@@ -263,6 +275,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       savingsGoals,
       savingsTransactions,
       titlePresets,
+      debts,
+      debtPayments,
       loading,
       error,
       theme,
