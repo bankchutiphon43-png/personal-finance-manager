@@ -10,6 +10,7 @@ import {
   Plus,
   Search,
   Trash2,
+  User,
   X,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
@@ -33,6 +34,7 @@ export default function TransactionsPage() {
   const [typeFilter, setTypeFilter] = useState<TransactionType | "all">("all");
   const [categoryFilter, setCategoryFilter] = useState("");
   const [accountFilter, setAccountFilter] = useState("");
+  const [personFilter, setPersonFilter] = useState("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [showFilters, setShowFilters] = useState(false);
@@ -41,6 +43,14 @@ export default function TransactionsPage() {
   const [deletingTx, setDeletingTx] = useState<Transaction | null>(null);
   const [previewReceipt, setPreviewReceipt] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  const uniquePeople = useMemo(() => {
+    const set = new Set<string>();
+    for (const tx of transactions) {
+      if (tx.person_name?.trim()) set.add(tx.person_name.trim());
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "th"));
+  }, [transactions]);
 
   const applyDatePreset = (preset: "all" | "today" | "week" | "month") => {
     if (preset === "all") {
@@ -72,12 +82,13 @@ export default function TransactionsPage() {
       if (accountFilter && tx.account_id !== accountFilter && tx.to_account_id !== accountFilter) {
         return false;
       }
+      if (personFilter && tx.person_name !== personFilter) return false;
       if (startDate && tx.transaction_date < startDate) return false;
       if (endDate && tx.transaction_date > endDate) return false;
       if (q) {
         const catName = tx.category_id ? categoryMap.get(tx.category_id)?.name || "" : "";
         const accName = accountMap.get(tx.account_id)?.name || "";
-        const hay = `${tx.title} ${tx.note} ${catName} ${accName}`.toLowerCase();
+        const hay = `${tx.title} ${tx.person_name || ""} ${tx.note} ${catName} ${accName}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -88,6 +99,7 @@ export default function TransactionsPage() {
     typeFilter,
     categoryFilter,
     accountFilter,
+    personFilter,
     startDate,
     endDate,
     categoryMap,
@@ -153,7 +165,7 @@ export default function TransactionsPage() {
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="ค้นหาชื่อรายการ หมายเหตุ หมวดหมู่ หรือบัญชี..."
+                placeholder="ค้นหาชื่อรายการ ชื่อบุคคล หมายเหตุ หมวดหมู่ หรือบัญชี..."
                 className="w-full min-h-[44px] pl-10 pr-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
@@ -161,7 +173,7 @@ export default function TransactionsPage() {
               type="button"
               onClick={() => setShowFilters((v) => !v)}
               className={`px-3.5 min-h-[44px] rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-colors ${
-                showFilters || categoryFilter || accountFilter || startDate || endDate
+                showFilters || categoryFilter || accountFilter || personFilter || startDate || endDate
                   ? "border-blue-600 bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300"
                   : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
               }`}
@@ -218,7 +230,7 @@ export default function TransactionsPage() {
 
           {/* Expandable Advanced Filters */}
           {showFilters && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
               <div>
                 <label className="block text-[11px] font-semibold text-slate-500 mb-1">
                   ตั้งแต่วันที่
@@ -271,6 +283,23 @@ export default function TransactionsPage() {
                   {accounts.map((a) => (
                     <option key={a.id} value={a.id}>
                       {a.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                  ผู้ที่เกี่ยวข้อง
+                </label>
+                <select
+                  value={personFilter}
+                  onChange={(e) => setPersonFilter(e.target.value)}
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                >
+                  <option value="">ทุกคน</option>
+                  {uniquePeople.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
                     </option>
                   ))}
                 </select>
@@ -353,10 +382,20 @@ export default function TransactionsPage() {
                             )}
                           </span>
                           <div className="min-w-0">
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
                               <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
                                 {tx.title}
                               </p>
+                              {tx.person_name && (
+                                <button
+                                  type="button"
+                                  onClick={() => setPersonFilter(tx.person_name)}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[11px] font-medium hover:bg-emerald-100 dark:hover:bg-emerald-500/25"
+                                >
+                                  <User className="w-3 h-3" />
+                                  {tx.person_name}
+                                </button>
+                              )}
                               {tx.receipt_url && (
                                 <button
                                   type="button"

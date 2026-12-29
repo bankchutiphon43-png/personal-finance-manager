@@ -56,6 +56,7 @@ create table if not exists public.transactions (
   category_id uuid references public.categories(id) on delete set null,
   account_id uuid not null references public.accounts(id) on delete cascade,
   to_account_id uuid references public.accounts(id) on delete set null,
+  person_name text not null default '' check (char_length(person_name) <= 100),
   note text not null default '' check (char_length(note) <= 500),
   receipt_url text,
   idempotency_key text,
@@ -76,6 +77,10 @@ create index if not exists idx_transactions_user_date
 
 create index if not exists idx_transactions_user_type
   on public.transactions(user_id, type);
+
+create index if not exists idx_transactions_user_person
+  on public.transactions(user_id, person_name)
+  where person_name <> '';
 
 -- 5. BUDGETS TABLE (category_id NULL = overall monthly budget)
 create table if not exists public.budgets (

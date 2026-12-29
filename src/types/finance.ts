@@ -50,6 +50,7 @@ export interface Transaction {
   category_id: string | null;
   account_id: string;
   to_account_id: string | null;
+  person_name: string;
   note: string;
   receipt_url: string | null;
   idempotency_key: string | null;

@@ -187,6 +187,24 @@ export default function ReportsPage() {
       })
       .sort((a, b) => b.value - a.value);
 
+    const personMap = new Map<string, { income: number; expense: number; count: number }>();
+    for (const tx of scopedTx) {
+      const p = tx.person_name?.trim();
+      if (!p) continue;
+      const cur = personMap.get(p) ?? { income: 0, expense: 0, count: 0 };
+      if (tx.type === "income") cur.income += tx.amount;
+      if (tx.type === "expense") cur.expense += tx.amount;
+      cur.count += 1;
+      personMap.set(p, cur);
+    }
+    const personBreakdown = Array.from(personMap.entries())
+      .map(([name, stats]) => ({
+        name,
+        ...stats,
+        net: stats.income - stats.expense,
+      }))
+      .sort((a, b) => b.income + b.expense - (a.income + a.expense));
+
     const savingsRate = income > 0 ? ((income - expense) / income) * 100 : 0;
 
     return {
@@ -200,6 +218,7 @@ export default function ReportsPage() {
       savingsRate,
       chartData,
       categoriesBreakdown,
+      personBreakdown,
     };
   }, [transactions, period, anchorDate, categoryMap]);
 
@@ -514,6 +533,44 @@ export default function ReportsPage() {
             )}
           </div>
         </section>
+
+        {/* Person Breakdown Section */}
+        {report.personBreakdown.length > 0 && (
+          <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 print-break-inside-avoid">
+            <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white mb-4">
+              สรุปตามผู้ที่เกี่ยวข้อง ({report.personBreakdown.length} คน)
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {report.personBreakdown.map((p) => (
+                <div
+                  key={p.name}
+                  className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-4 space-y-2"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                      {p.name}
+                    </span>
+                    <span className="text-[11px] text-slate-500">{p.count} รายการ</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-xs tabular-nums">
+                    <div>
+                      <p className="text-slate-400 text-[11px]">รายรับ</p>
+                      <p className="font-semibold text-emerald-600 dark:text-emerald-400">
+                        {formatTHB(p.income)}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-slate-400 text-[11px]">รายจ่าย</p>
+                      <p className="font-semibold text-rose-600 dark:text-rose-400">
+                        {formatTHB(p.expense)}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
       </div>
     </AppShell>
   );

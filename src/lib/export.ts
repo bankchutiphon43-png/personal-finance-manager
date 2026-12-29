@@ -18,6 +18,7 @@ function buildRows(
     วันที่มาตรฐาน: tx.transaction_date,
     ประเภท: TYPE_LABEL[tx.type],
     ชื่อรายการ: tx.title,
+    ผู้ที่เกี่ยวข้อง: tx.person_name || "-",
     หมวดหมู่: tx.type === "transfer" ? "โอนเงินระหว่างบัญชี" : categoryMap.get(tx.category_id ?? "")?.name || "-",
     บัญชีต้นทาง: accountMap.get(tx.account_id)?.name || "-",
     บัญชีปลายทาง: tx.to_account_id ? accountMap.get(tx.to_account_id)?.name || "-" : "-",
@@ -36,7 +37,7 @@ export function exportTransactionsToCSV(
   const headers =
     rows.length > 0
       ? Object.keys(rows[0])
-      : ["วันที่", "วันที่มาตรฐาน", "ประเภท", "ชื่อรายการ", "หมวดหมู่", "บัญชีต้นทาง", "บัญชีปลายทาง", "จำนวนเงิน (บาท)", "หมายเหตุ"];
+      : ["วันที่", "วันที่มาตรฐาน", "ประเภท", "ชื่อรายการ", "ผู้ที่เกี่ยวข้อง", "หมวดหมู่", "บัญชีต้นทาง", "บัญชีปลายทาง", "จำนวนเงิน (บาท)", "หมายเหตุ"];
 
   const escapeCsv = (val: unknown) => {
     const str = String(val ?? "");

@@ -14,6 +14,7 @@ export async function GET(request: Request) {
       type: (url.searchParams.get("type") as TransactionType | "all" | null) || undefined,
       category_id: url.searchParams.get("category_id") || undefined,
       account_id: url.searchParams.get("account_id") || undefined,
+      person_name: url.searchParams.get("person_name") || undefined,
       start_date: url.searchParams.get("start_date") || undefined,
       end_date: url.searchParams.get("end_date") || undefined,
     });

@@ -56,6 +56,7 @@ function mapSqliteTransaction(row: Record<string, unknown>): Transaction {
     category_id: row.category_id ? String(row.category_id) : null,
     account_id: String(row.account_id),
     to_account_id: row.to_account_id ? String(row.to_account_id) : null,
+    person_name: String(row.person_name ?? ""),
     note: String(row.note ?? ""),
     receipt_url: row.receipt_url ? String(row.receipt_url) : null,
     idempotency_key: row.idempotency_key ? String(row.idempotency_key) : null,
@@ -343,6 +344,7 @@ export async function listTransactions(
     type?: TransactionType | "all";
     category_id?: string;
     account_id?: string;
+    person_name?: string;
     start_date?: string;
     end_date?: string;
     limit?: number;
@@ -364,6 +366,7 @@ export async function listTransactions(
         `account_id.eq.${filters.account_id},to_account_id.eq.${filters.account_id}`
       );
     }
+    if (filters?.person_name) query = query.eq("person_name", filters.person_name);
     if (filters?.start_date) query = query.gte("transaction_date", filters.start_date);
     if (filters?.end_date) query = query.lte("transaction_date", filters.end_date);
     if (filters?.limit) query = query.limit(filters.limit);
@@ -373,13 +376,17 @@ export async function listTransactions(
 
     let items = (data ?? []).map((t) => ({
       ...t,
+      person_name: String(t.person_name ?? ""),
       amount: roundMoney(Number(t.amount)),
     })) as Transaction[];
 
     if (filters?.search) {
       const q = filters.search.trim().toLowerCase();
       items = items.filter(
-        (t) => t.title.toLowerCase().includes(q) || t.note.toLowerCase().includes(q)
+        (t) =>
+          t.title.toLowerCase().includes(q) ||
+          t.note.toLowerCase().includes(q) ||
+          t.person_name.toLowerCase().includes(q)
       );
     }
     return items;
@@ -401,6 +408,10 @@ export async function listTransactions(
     clauses.push("(account_id = ? OR to_account_id = ?)");
     params.push(filters.account_id, filters.account_id);
   }
+  if (filters?.person_name) {
+    clauses.push("person_name = ?");
+    params.push(filters.person_name);
+  }
   if (filters?.start_date) {
     clauses.push("transaction_date >= ?");
     params.push(filters.start_date);
@@ -410,9 +421,9 @@ export async function listTransactions(
     params.push(filters.end_date);
   }
   if (filters?.search) {
-    clauses.push("(LOWER(title) LIKE ? OR LOWER(note) LIKE ?)");
+    clauses.push("(LOWER(title) LIKE ? OR LOWER(note) LIKE ? OR LOWER(person_name) LIKE ?)");
     const like = `%${filters.search.trim().toLowerCase()}%`;
-    params.push(like, like);
+    params.push(like, like, like);
   }
 
   const limitSql = filters?.limit ? ` LIMIT ${Number(filters.limit)}` : "";
@@ -470,6 +481,7 @@ export async function createTransaction(
     category_id?: string | null;
     account_id: string;
     to_account_id?: string | null;
+    person_name?: string;
     note?: string;
     receipt_url?: string | null;
     idempotency_key?: string | null;
@@ -478,6 +490,7 @@ export async function createTransaction(
   const amt = roundMoney(input.amount);
   const categoryId = input.type === "transfer" ? null : input.category_id || null;
   const toAccountId = input.type === "transfer" ? input.to_account_id || null : null;
+  const personName = (input.person_name ?? "").trim();
 
   if (isSupabaseConfigured()) {
     const sb = await createSupabaseServerClient();
@@ -491,7 +504,11 @@ export async function createTransaction(
         .maybeSingle();
       if (existing) {
         return {
-          transaction: { ...existing, amount: roundMoney(Number(existing.amount)) } as Transaction,
+          transaction: {
+            ...existing,
+            person_name: String(existing.person_name ?? ""),
+            amount: roundMoney(Number(existing.amount)),
+          } as Transaction,
           deduplicated: true,
         };
       }
@@ -508,6 +525,7 @@ export async function createTransaction(
         category_id: categoryId,
         account_id: input.account_id,
         to_account_id: toAccountId,
+        person_name: personName,
         note: (input.note ?? "").trim(),
         receipt_url: input.receipt_url ?? null,
         idempotency_key: input.idempotency_key ?? null,
@@ -517,7 +535,11 @@ export async function createTransaction(
 
     if (error || !data) throw new Error(error?.message || "บันทึกรายการไม่สำเร็จ");
     return {
-      transaction: { ...data, amount: roundMoney(Number(data.amount)) } as Transaction,
+      transaction: {
+        ...data,
+        person_name: String(data.person_name ?? ""),
+        amount: roundMoney(Number(data.amount)),
+      } as Transaction,
       deduplicated: false,
     };
   }
@@ -557,8 +579,8 @@ export async function createTransaction(
     const now = new Date().toISOString();
     db.prepare(
       `INSERT INTO transactions
-       (id, user_id, type, title, amount, transaction_date, category_id, account_id, to_account_id, note, receipt_url, idempotency_key, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       (id, user_id, type, title, amount, transaction_date, category_id, account_id, to_account_id, person_name, note, receipt_url, idempotency_key, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       id,
       userId,
@@ -569,6 +591,7 @@ export async function createTransaction(
       categoryId,
       input.account_id,
       toAccountId,
+      personName,
       (input.note ?? "").trim(),
       input.receipt_url ?? null,
       input.idempotency_key ?? null,
@@ -600,6 +623,7 @@ export async function updateTransaction(
     category_id?: string | null;
     account_id: string;
     to_account_id?: string | null;
+    person_name?: string;
     note?: string;
     receipt_url?: string | null;
   }
@@ -607,6 +631,7 @@ export async function updateTransaction(
   const amt = roundMoney(input.amount);
   const categoryId = input.type === "transfer" ? null : input.category_id || null;
   const toAccountId = input.type === "transfer" ? input.to_account_id || null : null;
+  const personName = (input.person_name ?? "").trim();
 
   if (isSupabaseConfigured()) {
     const sb = await createSupabaseServerClient();
@@ -620,6 +645,7 @@ export async function updateTransaction(
         category_id: categoryId,
         account_id: input.account_id,
         to_account_id: toAccountId,
+        person_name: personName,
         note: (input.note ?? "").trim(),
         receipt_url: input.receipt_url ?? null,
       })
@@ -628,7 +654,11 @@ export async function updateTransaction(
       .select("*")
       .single();
     if (error || !data) throw new Error(error?.message || "แก้ไขรายการไม่สำเร็จ");
-    return { ...data, amount: roundMoney(Number(data.amount)) } as Transaction;
+    return {
+      ...data,
+      person_name: String(data.person_name ?? ""),
+      amount: roundMoney(Number(data.amount)),
+    } as Transaction;
   }
 
   return runInSqliteTransaction((db) => {
@@ -656,7 +686,7 @@ export async function updateTransaction(
     const now = new Date().toISOString();
     db.prepare(
       `UPDATE transactions
-       SET type = ?, title = ?, amount = ?, transaction_date = ?, category_id = ?, account_id = ?, to_account_id = ?, note = ?, receipt_url = ?, updated_at = ?
+       SET type = ?, title = ?, amount = ?, transaction_date = ?, category_id = ?, account_id = ?, to_account_id = ?, person_name = ?, note = ?, receipt_url = ?, updated_at = ?
        WHERE id = ? AND user_id = ?`
     ).run(
       input.type,
@@ -666,6 +696,7 @@ export async function updateTransaction(
       categoryId,
       input.account_id,
       toAccountId,
+      personName,
       (input.note ?? "").trim(),
       input.receipt_url ?? null,
       now,

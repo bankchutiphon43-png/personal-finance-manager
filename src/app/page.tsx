@@ -609,9 +609,16 @@ export default function DashboardPage() {
                           )}
                         </span>
                         <div className="min-w-0">
-                          <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                            {tx.title}
-                          </p>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                              {tx.title}
+                            </p>
+                            {tx.person_name && (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                                {tx.person_name}
+                              </span>
+                            )}
+                          </div>
                           <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                             {formatThaiDate(tx.transaction_date)} •{" "}
                             {tx.type === "transfer"

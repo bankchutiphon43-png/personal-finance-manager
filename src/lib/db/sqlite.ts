@@ -64,6 +64,7 @@ export function getSqliteDb(): DatabaseSync {
       category_id TEXT REFERENCES categories(id) ON DELETE SET NULL,
       account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
       to_account_id TEXT REFERENCES accounts(id) ON DELETE SET NULL,
+      person_name TEXT NOT NULL DEFAULT '',
       note TEXT NOT NULL DEFAULT '',
       receipt_url TEXT,
       idempotency_key TEXT,
@@ -122,6 +123,12 @@ export function getSqliteDb(): DatabaseSync {
     CREATE INDEX IF NOT EXISTS idx_savings_tx_user_goal
       ON savings_transactions(user_id, goal_id, transaction_date DESC);
   `);
+
+  // Safe migration for existing SQLite databases created before person_name existed
+  const txCols = db.prepare("PRAGMA table_info(transactions)").all() as Array<{ name: string }>;
+  if (!txCols.some((c) => c.name === "person_name")) {
+    db.exec("ALTER TABLE transactions ADD COLUMN person_name TEXT NOT NULL DEFAULT '';");
+  }
 
   dbInstance = db;
   return db;

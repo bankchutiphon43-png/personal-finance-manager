@@ -11,6 +11,7 @@ import {
   Check,
   Loader2,
   Trash2,
+  User,
   Wallet,
 } from "lucide-react";
 import { apiRequest, useFinance } from "@/components/FinanceProvider";
@@ -89,6 +90,7 @@ export function TransactionForm({
     initialTx?.to_account_id ?? accounts[1]?.id ?? ""
   );
   const [categoryId, setCategoryId] = useState<string>(initialTx?.category_id ?? "");
+  const [personName, setPersonName] = useState<string>(initialTx?.person_name ?? "");
   const [note, setNote] = useState<string>(initialTx?.note ?? "");
   const [receiptUrl, setReceiptUrl] = useState<string | null>(initialTx?.receipt_url ?? null);
   const [submitting, setSubmitting] = useState(false);
@@ -98,6 +100,20 @@ export function TransactionForm({
   // Stable idempotency key per draft to prevent accidental double submissions
   const idempotencyKeyRef = useRef<string>(makeUuid());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const recentPeople = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const tx of transactions) {
+      const p = tx.person_name?.trim();
+      if (p && !seen.has(p)) {
+        seen.add(p);
+        list.push(p);
+        if (list.length >= 8) break;
+      }
+    }
+    return list;
+  }, [transactions]);
 
   const filteredCategories = useMemo(
     () => categories.filter((c) => c.type === (type === "income" ? "income" : "expense")),
@@ -188,6 +204,7 @@ export function TransactionForm({
         category_id: type === "transfer" ? null : selectedCategoryId,
         account_id: effectiveAccountId,
         to_account_id: type === "transfer" ? effectiveToAccountId : null,
+        person_name: personName.trim(),
         note: note.trim(),
         receipt_url: receiptUrl,
         idempotency_key: initialTx ? undefined : idempotencyKeyRef.current,
@@ -207,6 +224,7 @@ export function TransactionForm({
         idempotencyKeyRef.current = makeUuid();
         setAmount("");
         setTitle("");
+        setPersonName("");
         setNote("");
         setReceiptUrl(null);
         setDuplicateWarning(false);
@@ -380,6 +398,54 @@ export function TransactionForm({
               required
             />
           </div>
+        </div>
+
+        {/* Person Involved (Optional with quick-tap recent people) */}
+        <div>
+          <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+            ผู้ที่เกี่ยวข้อง / บุคคลในรายการ (ไม่บังคับ)
+          </label>
+          <div className="relative">
+            <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              list="recent-people-suggestions"
+              placeholder={
+                type === "income"
+                  ? "เช่น บริษัท ABC, ลูกค้าคุณเมย์, คุณพ่อ"
+                  : type === "transfer"
+                  ? "เช่น แม่, แฟน, บัญชีตัวเอง"
+                  : "เช่น แม่, แฟน, เพื่อนสมชาย, ร้านเจ๊แดง"
+              }
+              value={personName}
+              onChange={(e) => setPersonName(e.target.value)}
+              maxLength={100}
+              className="w-full min-h-[44px] pl-10 pr-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <datalist id="recent-people-suggestions">
+              {recentPeople.map((p) => (
+                <option key={p} value={p} />
+              ))}
+            </datalist>
+          </div>
+          {recentPeople.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 mt-2">
+              {recentPeople.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => setPersonName(p)}
+                  className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors ${
+                    personName === p
+                      ? "bg-emerald-600 text-white"
+                      : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300"
+                  }`}
+                >
+                  {p}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Account Selection */}

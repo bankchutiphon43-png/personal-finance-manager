@@ -65,6 +65,11 @@ export const transactionSchema = z
     category_id: z.string().nullable().optional(),
     account_id: z.string().min(1, "กรุณาเลือกบัญชี"),
     to_account_id: z.string().nullable().optional(),
+    person_name: z
+      .string()
+      .trim()
+      .max(100, "ชื่อผู้ที่เกี่ยวข้องยาวเกิน 100 ตัวอักษร")
+      .default(""),
     note: z.string().max(500, "หมายเหตุยาวเกิน 500 ตัวอักษร").default(""),
     receipt_url: z.string().max(5000000, "ไฟล์รูปภาพมีขนาดใหญ่เกินไป").nullable().optional(),
     idempotency_key: z.string().max(120).nullable().optional(),
