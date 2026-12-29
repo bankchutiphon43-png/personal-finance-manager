@@ -156,6 +156,7 @@
     const USERS_KEY = "moneyflow_users_v1";
     const SESSION_KEY = "moneyflow_session_v1";
     const THEME_KEY = "moneyflow_theme_v1";
+    const ADMIN_KEY = "moneyflow_admin_v1";
 
     async function hashPassword(password, salt) {
       if (window.crypto && window.crypto.subtle) {
@@ -250,6 +251,10 @@
       debtFilter: "all",
       billMonth: getTodayISO().slice(0, 7),
       billFilter: "all",
+      adminOpen: false,
+      adminAuthed: false,
+      adminError: "",
+      adminSearch: "",
     };
 
     function applyTheme() {
@@ -331,6 +336,420 @@
       ui.page = "dashboard";
       notify("ออกจากระบบเรียบร้อยแล้ว", "info");
       render();
+    }
+
+    // =========================================================================
+    // ADMIN PASSCODE & USER MANAGEMENT
+    // =========================================================================
+    function loadAdminConfig() {
+      try {
+        const raw = localStorage.getItem(ADMIN_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        return parsed && parsed.salt && parsed.passcode_hash ? parsed : null;
+      } catch {
+        return null;
+      }
+    }
+
+    function saveAdminConfig(cfg) {
+      localStorage.setItem(ADMIN_KEY, JSON.stringify(cfg));
+    }
+
+    function openAdminPanel() {
+      ui.adminOpen = true;
+      ui.adminAuthed = false;
+      ui.adminError = "";
+      ui.adminSearch = "";
+      ui.mobileMenuOpen = false;
+      closeModal();
+      render();
+      window.scrollTo(0, 0);
+    }
+
+    function closeAdminPanel() {
+      ui.adminOpen = false;
+      ui.adminAuthed = false;
+      ui.adminError = "";
+      ui.adminSearch = "";
+      closeModal();
+      render();
+      window.scrollTo(0, 0);
+    }
+
+    async function handleAdminSetup(e) {
+      e.preventDefault();
+      ui.adminError = "";
+      const pass = document.getElementById("admin-setup-pass").value;
+      const confirm = document.getElementById("admin-setup-confirm").value;
+      if (pass.length < 6) {
+        ui.adminError = "รหัสแอดมินต้องมีอย่างน้อย 6 ตัวอักษร";
+        return render();
+      }
+      if (pass !== confirm) {
+        ui.adminError = "รหัสแอดมินและยืนยันรหัสไม่ตรงกัน";
+        return render();
+      }
+      const salt = uid("adm");
+      const passcode_hash = await hashPassword(pass, salt);
+      const now = new Date().toISOString();
+      saveAdminConfig({ salt, passcode_hash, created_at: now, updated_at: now });
+      ui.adminAuthed = true;
+      notify("ตั้งรหัสแอดมินเรียบร้อยแล้ว");
+      render();
+    }
+
+    async function handleAdminLogin(e) {
+      e.preventDefault();
+      ui.adminError = "";
+      const cfg = loadAdminConfig();
+      if (!cfg) {
+        ui.adminError = "ยังไม่ได้ตั้งค่ารหัสแอดมิน";
+        return render();
+      }
+      const pass = document.getElementById("admin-login-pass").value;
+      const hash = await hashPassword(pass, cfg.salt);
+      if (hash !== cfg.passcode_hash) {
+        ui.adminError = "รหัสแอดมินไม่ถูกต้อง กรุณาลองใหม่";
+        return render();
+      }
+      ui.adminAuthed = true;
+      notify("เข้าสู่โหมดผู้ดูแลระบบเรียบร้อยแล้ว");
+      render();
+    }
+
+    function getUserStatsReadOnly(userId) {
+      try {
+        const raw = localStorage.getItem(userDataKey(userId));
+        if (!raw) return { accounts: 0, transactions: 0, bills: 0 };
+        const parsed = JSON.parse(raw);
+        return {
+          accounts: Array.isArray(parsed.accounts) ? parsed.accounts.length : 0,
+          transactions: Array.isArray(parsed.transactions) ? parsed.transactions.length : 0,
+          bills: Array.isArray(parsed.monthly_bills) ? parsed.monthly_bills.length : 0,
+        };
+      } catch {
+        return { accounts: 0, transactions: 0, bills: 0 };
+      }
+    }
+
+    function openAdminChangePasscodeModal() {
+      openModal("เปลี่ยนรหัสแอดมิน", `
+        <form onsubmit="handleAdminChangePasscode(event)" class="space-y-3.5">
+          <div>
+            <label class="block text-xs font-semibold mb-1">รหัสแอดมินปัจจุบัน *</label>
+            <input id="adm-cur-pass" type="password" required placeholder="กรอกรหัสแอดมินเดิม" class="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">รหัสแอดมินใหม่ *</label>
+            <input id="adm-new-pass" type="password" required minlength="6" placeholder="อย่างน้อย 6 ตัวอักษร" class="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">ยืนยันรหัสแอดมินใหม่ *</label>
+            <input id="adm-new-confirm" type="password" required minlength="6" placeholder="กรอกรหัสแอดมินใหม่อีกครั้ง" class="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm" />
+          </div>
+          <button type="submit" class="w-full min-h-[46px] rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold">บันทึกรหัสแอดมินใหม่</button>
+        </form>`);
+    }
+
+    async function handleAdminChangePasscode(e) {
+      e.preventDefault();
+      const cfg = loadAdminConfig();
+      if (!cfg) return notify("ไม่พบการตั้งค่ารหัสแอดมิน", "error");
+      const cur = document.getElementById("adm-cur-pass").value;
+      const next = document.getElementById("adm-new-pass").value;
+      const confirm = document.getElementById("adm-new-confirm").value;
+      const curHash = await hashPassword(cur, cfg.salt);
+      if (curHash !== cfg.passcode_hash) return notify("รหัสแอดมินปัจจุบันไม่ถูกต้อง", "error");
+      if (next.length < 6) return notify("รหัสแอดมินใหม่ต้องมีอย่างน้อย 6 ตัวอักษร", "error");
+      if (next !== confirm) return notify("รหัสแอดมินใหม่และยืนยันรหัสไม่ตรงกัน", "error");
+      const salt = uid("adm");
+      const passcode_hash = await hashPassword(next, salt);
+      saveAdminConfig({ ...cfg, salt, passcode_hash, updated_at: new Date().toISOString() });
+      closeModal();
+      notify("เปลี่ยนรหัสแอดมินเรียบร้อยแล้ว");
+    }
+
+    function openAdminCreateUserModal() {
+      openModal("สร้างบัญชีผู้ใช้งานใหม่", `
+        <form onsubmit="handleAdminCreateUser(event)" class="space-y-3.5">
+          <div>
+            <label class="block text-xs font-semibold mb-1">ชื่อ-นามสกุล *</label>
+            <input id="adm-u-name" required maxlength="80" placeholder="เช่น สมชาย ใจดี" class="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">อีเมล *</label>
+            <input id="adm-u-email" type="email" required placeholder="name@example.com" class="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">รหัสผ่านเริ่มต้น *</label>
+            <input id="adm-u-pass" type="password" required minlength="6" placeholder="อย่างน้อย 6 ตัวอักษร" class="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm" />
+          </div>
+          <button type="submit" class="w-full min-h-[46px] rounded-2xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold">สร้างบัญชีผู้ใช้งาน</button>
+        </form>`);
+    }
+
+    async function handleAdminCreateUser(e) {
+      e.preventDefault();
+      const full_name = document.getElementById("adm-u-name").value.trim();
+      const email = document.getElementById("adm-u-email").value.trim().toLowerCase();
+      const password = document.getElementById("adm-u-pass").value;
+      if (!full_name || !email) return notify("กรุณากรอกข้อมูลให้ครบถ้วน", "error");
+      if (password.length < 6) return notify("รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร", "error");
+      const users = loadUsers();
+      if (users.some((u) => u.email === email)) return notify("อีเมลนี้ถูกใช้งานแล้ว", "error");
+      const salt = uid("salt");
+      const password_hash = await hashPassword(password, salt);
+      const newUser = { id: uid("usr"), email, full_name, salt, password_hash, created_at: new Date().toISOString() };
+      users.push(newUser);
+      saveUsers(users);
+      closeModal();
+      notify(`สร้างบัญชี “${full_name}” เรียบร้อยแล้ว`);
+      render();
+    }
+
+    function openAdminResetPasswordModal(userId) {
+      const user = loadUsers().find((u) => u.id === userId);
+      if (!user) return;
+      openModal("รีเซ็ตรหัสผ่านผู้ใช้งาน", `
+        <form onsubmit="handleAdminResetPassword(event, '${user.id}')" class="space-y-3.5">
+          <div class="rounded-2xl bg-slate-50 dark:bg-slate-800/70 p-3.5 text-xs">
+            <p class="font-bold text-slate-900 dark:text-white">${esc(user.full_name)}</p>
+            <p class="text-slate-500 mt-0.5">${esc(user.email)}</p>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">รหัสผ่านใหม่ *</label>
+            <input id="adm-rst-pass" type="password" required minlength="6" placeholder="อย่างน้อย 6 ตัวอักษร" class="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">ยืนยันรหัสผ่านใหม่ *</label>
+            <input id="adm-rst-confirm" type="password" required minlength="6" placeholder="กรอกรหัสผ่านใหม่อีกครั้ง" class="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm" />
+          </div>
+          <button type="submit" class="w-full min-h-[46px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">บันทึกรหัสผ่านใหม่</button>
+        </form>`);
+    }
+
+    async function handleAdminResetPassword(e, userId) {
+      e.preventDefault();
+      const pass = document.getElementById("adm-rst-pass").value;
+      const confirm = document.getElementById("adm-rst-confirm").value;
+      if (pass.length < 6) return notify("รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร", "error");
+      if (pass !== confirm) return notify("รหัสผ่านและยืนยันรหัสผ่านไม่ตรงกัน", "error");
+      const users = loadUsers();
+      const target = users.find((u) => u.id === userId);
+      if (!target) return notify("ไม่พบบัญชีผู้ใช้งาน", "error");
+      const salt = uid("salt");
+      const password_hash = await hashPassword(pass, salt);
+      const updated = users.map((u) => u.id === userId ? { ...u, salt, password_hash } : u);
+      saveUsers(updated);
+      if (currentUser && currentUser.id === userId) {
+        currentUser = { ...currentUser, salt, password_hash };
+      }
+      closeModal();
+      notify(`รีเซ็ตรหัสผ่านให้ “${target.full_name}” เรียบร้อยแล้ว`);
+      render();
+    }
+
+    function openAdminEditUserModal(userId) {
+      const user = loadUsers().find((u) => u.id === userId);
+      if (!user) return;
+      openModal("แก้ไขข้อมูลผู้ใช้งาน", `
+        <form onsubmit="handleAdminEditUser(event, '${user.id}')" class="space-y-3.5">
+          <div>
+            <label class="block text-xs font-semibold mb-1">ชื่อ-นามสกุล *</label>
+            <input id="adm-ed-name" required maxlength="80" value="${esc(user.full_name)}" class="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">อีเมล *</label>
+            <input id="adm-ed-email" type="email" required value="${esc(user.email)}" class="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm" />
+          </div>
+          <button type="submit" class="w-full min-h-[46px] rounded-2xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold">บันทึกการแก้ไข</button>
+        </form>`);
+    }
+
+    function handleAdminEditUser(e, userId) {
+      e.preventDefault();
+      const full_name = document.getElementById("adm-ed-name").value.trim();
+      const email = document.getElementById("adm-ed-email").value.trim().toLowerCase();
+      if (!full_name || !email) return notify("กรุณากรอกข้อมูลให้ครบถ้วน", "error");
+      const users = loadUsers();
+      if (users.some((u) => u.id !== userId && u.email === email)) {
+        return notify("อีเมลนี้ถูกใช้งานโดยบัญชีอื่นแล้ว", "error");
+      }
+      const updated = users.map((u) => u.id === userId ? { ...u, full_name, email } : u);
+      saveUsers(updated);
+      if (currentUser && currentUser.id === userId) {
+        currentUser = { ...currentUser, full_name, email };
+      }
+      closeModal();
+      notify("อัปเดตข้อมูลผู้ใช้งานเรียบร้อยแล้ว");
+      render();
+    }
+
+    function adminDeleteUser(userId) {
+      const users = loadUsers();
+      const target = users.find((u) => u.id === userId);
+      if (!target) return;
+      const stats = getUserStatsReadOnly(userId);
+      openDeleteConfirm({
+        title: `ยืนยันการลบบัญชี “${target.full_name}”?`,
+        description: `อีเมล: ${target.email} • บัญชีการเงิน ${stats.accounts} บัญชี • ธุรกรรม ${stats.transactions} รายการ`,
+        warning: "คำเตือน: ข้อมูลการเงิน หนี้สิน งบประมาณ และรายการที่ต้องจ่ายทั้งหมดของผู้ใช้รายนี้บนเครื่องนี้จะถูกลบถาวร ไม่สามารถกู้คืนได้",
+        confirmLabel: "ลบบัญชีผู้ใช้",
+        onConfirm: () => {
+          saveUsers(loadUsers().filter((u) => u.id !== userId));
+          localStorage.removeItem(userDataKey(userId));
+          if (currentUser && currentUser.id === userId) {
+            localStorage.removeItem(SESSION_KEY);
+            currentUser = null;
+            data = null;
+          }
+          notify(`ลบบัญชี “${target.full_name}” เรียบร้อยแล้ว`);
+          render();
+        },
+      });
+    }
+
+    function renderAdminUserCardsHtml() {
+      const q = (ui.adminSearch || "").trim().toLowerCase();
+      const users = loadUsers().filter((u) =>
+        !q || (u.full_name || "").toLowerCase().includes(q) || (u.email || "").toLowerCase().includes(q)
+      );
+      if (users.length === 0) {
+        return `<div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-10 text-center text-xs text-slate-400">
+          ${q ? "ไม่พบบัญชีผู้ใช้งานที่ตรงกับคำค้นหา" : "ยังไม่มีบัญชีผู้ใช้งานในเครื่องนี้ กด “+ เพิ่มผู้ใช้” เพื่อสร้างบัญชีใหม่"}
+        </div>`;
+      }
+      return `<div class="space-y-3">
+        ${users.map((u) => {
+          const stats = getUserStatsReadOnly(u.id);
+          const isCurrent = currentUser && currentUser.id === u.id;
+          const initial = (u.full_name || u.email || "?").trim().charAt(0).toUpperCase();
+          const createdLabel = u.created_at ? formatThaiDate(u.created_at.slice(0, 10)) : "-";
+          return `
+            <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div class="flex items-start gap-3.5 min-w-0">
+                <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-600 to-blue-600 text-white font-bold flex items-center justify-center shrink-0 text-base">${esc(initial)}</div>
+                <div class="min-w-0">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <p class="text-sm font-bold truncate">${esc(u.full_name || "ไม่ระบุชื่อ")}</p>
+                    ${isCurrent ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">กำลังใช้งานอยู่</span>` : ""}
+                  </div>
+                  <p class="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">${esc(u.email)}</p>
+                  <p class="text-[11px] text-slate-400 mt-1">สร้างเมื่อ ${esc(createdLabel)} • ${stats.accounts} บัญชีเงิน • ${stats.transactions} ธุรกรรม • ${stats.bills} รายการต้องจ่าย</p>
+                </div>
+              </div>
+              <div class="flex flex-wrap items-center gap-2 shrink-0">
+                <button type="button" onclick="openAdminResetPasswordModal('${u.id}')" class="px-3.5 min-h-[40px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm">รีเซ็ตรหัสผ่าน</button>
+                <button type="button" onclick="openAdminEditUserModal('${u.id}')" class="px-3 min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold">แก้ไข</button>
+                <button type="button" onclick="adminDeleteUser('${u.id}')" class="px-3 min-h-[40px] rounded-xl bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-500/25 text-xs font-semibold">ลบ</button>
+              </div>
+            </div>`;
+        }).join("")}
+      </div>`;
+    }
+
+    function updateAdminUserList() {
+      const el = document.getElementById("admin-user-list");
+      if (el) el.innerHTML = renderAdminUserCardsHtml();
+    }
+
+    function renderAdminScreen() {
+      const cfg = loadAdminConfig();
+      if (!cfg || !ui.adminAuthed) {
+        const isSetup = !cfg;
+        return `
+          <div class="min-h-dvh flex flex-col justify-center items-center px-4 py-8 bg-gradient-to-br from-slate-50 via-indigo-50/50 to-blue-50/50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
+            <div class="w-full max-w-md">
+              <div class="text-center mb-6">
+                <div class="w-16 h-16 mx-auto mb-4 rounded-3xl bg-gradient-to-br from-indigo-600 to-slate-900 flex items-center justify-center text-white shadow-lg shadow-indigo-600/25">
+                  <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4"/></svg>
+                </div>
+                <span class="inline-block px-3 py-1 rounded-full bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold mb-2">ADMIN CONSOLE</span>
+                <h1 class="text-2xl font-bold tracking-tight">${isSetup ? "ตั้งรหัสแอดมินครั้งแรก" : "เข้าสู่โหมดผู้ดูแลระบบ"}</h1>
+                <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">${isSetup ? "กำหนดรหัสผ่านแอดมินสำหรับจัดการบัญชีและรีเซ็ตรหัสผ่านผู้ใช้งาน" : "กรอกรหัสแอดมินเพื่อเข้าจัดการบัญชีและรหัสผ่านผู้ใช้งาน"}</p>
+              </div>
+              <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-xl p-6 sm:p-7">
+                ${isSetup ? `
+                  <form onsubmit="handleAdminSetup(event)" class="space-y-4">
+                    <div>
+                      <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">รหัสแอดมินใหม่ (อย่างน้อย 6 ตัวอักษร)</label>
+                      <input id="admin-setup-pass" type="password" required minlength="6" placeholder="กำหนดรหัสแอดมิน" class="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                    </div>
+                    <div>
+                      <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">ยืนยันรหัสแอดมิน</label>
+                      <input id="admin-setup-confirm" type="password" required minlength="6" placeholder="กรอกรหัสแอดมินอีกครั้ง" class="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                    </div>
+                    ${ui.adminError ? `<div role="alert" class="rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 px-3.5 py-2.5 text-xs font-medium text-rose-600 dark:text-rose-300">${esc(ui.adminError)}</div>` : ""}
+                    <button type="submit" class="w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white text-sm font-semibold shadow-md">บันทึกรหัสแอดมินและเข้าใช้งาน</button>
+                  </form>` : `
+                  <form onsubmit="handleAdminLogin(event)" class="space-y-4">
+                    <div>
+                      <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">รหัสแอดมิน</label>
+                      <input id="admin-login-pass" type="password" required placeholder="กรอกรหัสแอดมิน" class="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                    </div>
+                    ${ui.adminError ? `<div role="alert" class="rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 px-3.5 py-2.5 text-xs font-medium text-rose-600 dark:text-rose-300">${esc(ui.adminError)}</div>` : ""}
+                    <button type="submit" class="w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white text-sm font-semibold shadow-md">ปลดล็อกโหมดแอดมิน</button>
+                  </form>`}
+                <button type="button" onclick="closeAdminPanel()" class="w-full mt-3 min-h-[44px] rounded-2xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold">กลับไปหน้า${currentUser ? "ตั้งค่า" : "เข้าสู่ระบบ"}</button>
+                <p class="mt-4 pt-3.5 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400 text-center leading-relaxed">
+                  รหัสแอดมินถูกเข้ารหัสแบบ SHA-256 (Salted) เก็บเฉพาะบนอุปกรณ์นี้ และสามารถเปลี่ยนได้ทุกเมื่อภายในหน้าจัดการ
+                </p>
+              </div>
+            </div>
+          </div>`;
+      }
+
+      const users = loadUsers();
+      const totalTxAll = users.reduce((sum, u) => sum + getUserStatsReadOnly(u.id).transactions, 0);
+      return `
+        <div class="min-h-dvh bg-slate-50 dark:bg-slate-950 pb-12">
+          <header class="sticky top-0 z-20 bg-white/90 dark:bg-slate-900/90 backdrop-blur-lg border-b border-slate-200/80 dark:border-slate-800 safe-pt">
+            <div class="max-w-4xl mx-auto px-4 sm:px-6 min-h-[60px] py-2 flex flex-wrap items-center justify-between gap-2.5">
+              <div class="flex items-center gap-2.5">
+                <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-600 to-slate-900 text-white flex items-center justify-center shrink-0">
+                  <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                </div>
+                <div>
+                  <h1 class="text-sm sm:text-base font-bold leading-tight">จัดการบัญชีผู้ใช้งาน (Admin)</h1>
+                  <p class="text-[11px] text-slate-500">รีเซ็ตรหัสผ่าน เพิ่ม แก้ไข และลบบัญชีผู้ใช้</p>
+                </div>
+              </div>
+              <div class="flex items-center gap-2">
+                <button type="button" onclick="openAdminChangePasscodeModal()" class="px-3 min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800">เปลี่ยนรหัสแอดมิน</button>
+                <button type="button" onclick="closeAdminPanel()" class="px-3.5 min-h-[38px] rounded-xl bg-slate-900 dark:bg-slate-700 text-white text-xs font-semibold">ออก</button>
+              </div>
+            </div>
+          </header>
+
+          <main class="max-w-4xl mx-auto px-4 sm:px-6 py-5 space-y-5">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div class="rounded-3xl bg-gradient-to-br from-indigo-600 to-blue-600 p-4 text-white shadow-md">
+                <p class="text-xs text-indigo-100">ผู้ใช้งานทั้งหมดในเครื่องนี้</p>
+                <p class="text-2xl font-bold mt-1 tabular-nums">${users.length} บัญชี</p>
+              </div>
+              <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4">
+                <p class="text-xs text-slate-500">ธุรกรรมรวมทุกบัญชี</p>
+                <p class="text-2xl font-bold mt-1 tabular-nums">${totalTxAll.toLocaleString("th-TH")} รายการ</p>
+              </div>
+              <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4">
+                <p class="text-xs text-slate-500">บัญชีที่กำลังเข้าสู่ระบบ</p>
+                <p class="text-sm font-bold mt-2 truncate">${currentUser ? esc(currentUser.full_name) : "ยังไม่ได้เข้าสู่ระบบ"}</p>
+              </div>
+            </div>
+
+            <div class="rounded-2xl bg-indigo-50/80 dark:bg-indigo-500/10 border border-indigo-200/70 dark:border-indigo-800 px-4 py-3 text-xs text-indigo-900 dark:text-indigo-200 leading-relaxed">
+              <strong>ความปลอดภัยของรหัสผ่าน:</strong> รหัสผ่านของผู้ใช้งานถูกเข้ารหัสทางเดียว (Salted SHA-256) จึงไม่สามารถแสดงรหัสเดิมได้ หากผู้ใช้ลืมรหัสผ่าน แอดมินสามารถกด <strong>“รีเซ็ตรหัสผ่าน”</strong> เพื่อตั้งรหัสใหม่ให้ได้ทันที
+            </div>
+
+            <div class="flex flex-col sm:flex-row gap-2.5">
+              <input id="admin-search-input" type="search" value="${esc(ui.adminSearch)}" oninput="ui.adminSearch=this.value;updateAdminUserList();" placeholder="ค้นหาชื่อหรืออีเมลผู้ใช้งาน..." class="flex-1 min-h-[44px] px-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm" />
+              <button type="button" onclick="openAdminCreateUserModal()" class="px-5 min-h-[44px] rounded-2xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shrink-0 shadow-sm">+ เพิ่มผู้ใช้งานใหม่</button>
+            </div>
+
+            <div id="admin-user-list">${renderAdminUserCardsHtml()}</div>
+          </main>
+        </div>`;
     }
 
     // =========================================================================
@@ -523,9 +942,111 @@
     }
 
     // =========================================================================
-    // AUTH SCREEN
+    // AUTH SCREEN (LOGIN / REGISTER / FORGOT PASSWORD)
     // =========================================================================
+    function openForgotPasswordMode() {
+      const typedEmail = document.getElementById("auth-email")?.value?.trim() || "";
+      ui.authEmailDraft = typedEmail;
+      ui.authMode = "forgot";
+      ui.authError = "";
+      render();
+    }
+
+    async function handleForgotPasswordSubmit(e) {
+      e.preventDefault();
+      ui.authError = "";
+      const email = document.getElementById("forgot-email").value.trim().toLowerCase();
+      const adminPass = document.getElementById("forgot-admin-pass").value;
+      const newPass = document.getElementById("forgot-new-pass").value;
+      const confirmPass = document.getElementById("forgot-confirm-pass").value;
+
+      const cfg = loadAdminConfig();
+      if (!cfg) {
+        ui.authError = "ยังไม่ได้ตั้งรหัสแอดมิน กรุณากด “ตั้งรหัสแอดมินครั้งแรก” ด้านล่างก่อน";
+        return render();
+      }
+      const adminHash = await hashPassword(adminPass, cfg.salt);
+      if (adminHash !== cfg.passcode_hash) {
+        ui.authError = "รหัสแอดมินไม่ถูกต้อง ไม่สามารถรีเซ็ตรหัสผ่านได้";
+        return render();
+      }
+      if (newPass.length < 6) {
+        ui.authError = "รหัสผ่านใหม่ต้องมีอย่างน้อย 6 ตัวอักษร";
+        return render();
+      }
+      if (newPass !== confirmPass) {
+        ui.authError = "รหัสผ่านใหม่และยืนยันรหัสผ่านไม่ตรงกัน";
+        return render();
+      }
+
+      const users = loadUsers();
+      const target = users.find((u) => u.email === email);
+      if (!target) {
+        ui.authError = "ไม่พบบัญชีผู้ใช้งานที่ใช้อีเมลนี้ในเครื่องนี้";
+        return render();
+      }
+
+      const salt = uid("salt");
+      const password_hash = await hashPassword(newPass, salt);
+      saveUsers(users.map((u) => u.id === target.id ? { ...u, salt, password_hash } : u));
+      ui.authEmailDraft = email;
+      ui.authMode = "login";
+      ui.authError = "";
+      notify(`รีเซ็ตรหัสผ่านให้ “${target.full_name}” เรียบร้อยแล้ว เข้าสู่ระบบด้วยรหัสใหม่ได้เลย`);
+      render();
+    }
+
     function renderAuthScreen() {
+      const hasAdmin = Boolean(loadAdminConfig());
+      const draftEmail = ui.authEmailDraft || "";
+
+      if (ui.authMode === "forgot") {
+        return `
+          <div class="min-h-dvh flex flex-col justify-center items-center px-4 py-8 bg-gradient-to-br from-slate-50 via-blue-50/50 to-emerald-50/50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
+            <div class="w-full max-w-md">
+              <div class="text-center mb-6">
+                <div class="w-16 h-16 mx-auto mb-4 rounded-3xl bg-gradient-to-br from-amber-500 to-blue-600 flex items-center justify-center text-white shadow-lg shadow-blue-600/20">
+                  <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
+                </div>
+                <h1 class="text-2xl font-bold tracking-tight">ลืมรหัสผ่าน</h1>
+                <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">รีเซ็ตรหัสผ่านใหม่ได้อย่างปลอดภัยโดยยืนยันด้วยรหัสแอดมิน</p>
+              </div>
+              <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-xl p-6 sm:p-7">
+                ${!hasAdmin ? `
+                  <div class="rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 p-4 text-xs text-amber-800 dark:text-amber-200 space-y-2.5 mb-4">
+                    <p class="font-bold">ยังไม่ได้ตั้งรหัสแอดมินบนอุปกรณ์นี้</p>
+                    <p class="leading-relaxed">กรุณาตั้งรหัสแอดมินครั้งแรกก่อน เพื่อใช้ยืนยันสิทธิ์ในการรีเซ็ตรหัสผ่านผู้ใช้งาน</p>
+                    <button type="button" onclick="openAdminPanel()" class="w-full min-h-[42px] rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">ตั้งรหัสแอดมินครั้งแรก</button>
+                  </div>` : `
+                  <form onsubmit="handleForgotPasswordSubmit(event)" class="space-y-3.5">
+                    <div>
+                      <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">อีเมลบัญชีที่ลืมรหัสผ่าน</label>
+                      <input id="forgot-email" type="email" required value="${esc(draftEmail)}" placeholder="name@example.com" class="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                    </div>
+                    <div>
+                      <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">รหัสแอดมิน (Admin Passcode)</label>
+                      <input id="forgot-admin-pass" type="password" required placeholder="กรอกรหัสแอดมินเพื่อยืนยันสิทธิ์" class="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                    </div>
+                    <div>
+                      <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">รหัสผ่านใหม่</label>
+                      <input id="forgot-new-pass" type="password" required minlength="6" placeholder="อย่างน้อย 6 ตัวอักษร" class="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                    </div>
+                    <div>
+                      <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">ยืนยันรหัสผ่านใหม่</label>
+                      <input id="forgot-confirm-pass" type="password" required minlength="6" placeholder="กรอกรหัสผ่านใหม่อีกครั้ง" class="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                    </div>
+                    ${ui.authError ? `<div role="alert" class="rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 px-3.5 py-2.5 text-xs font-medium text-rose-600 dark:text-rose-300">${esc(ui.authError)}</div>` : ""}
+                    <button type="submit" class="w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-blue-600 to-emerald-600 hover:from-blue-700 hover:to-emerald-700 text-white text-sm font-semibold shadow-md">ยืนยันตั้งรหัสผ่านใหม่</button>
+                  </form>`}
+                <div class="mt-4 flex flex-col gap-2">
+                  <button type="button" onclick="ui.authMode='login';ui.authError='';render();" class="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold">กลับไปหน้าเข้าสู่ระบบ</button>
+                  <button type="button" onclick="openAdminPanel()" class="w-full min-h-[40px] rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-xs font-semibold">เปิดหน้าจัดการผู้ใช้ทั้งหมด (Admin)</button>
+                </div>
+              </div>
+            </div>
+          </div>`;
+      }
+
       return `
         <div class="min-h-dvh flex flex-col justify-center items-center px-4 py-8 bg-gradient-to-br from-slate-50 via-blue-50/50 to-emerald-50/50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
           <div class="w-full max-w-md">
@@ -547,10 +1068,13 @@
                   </div>` : ""}
                 <div>
                   <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">อีเมล</label>
-                  <input id="auth-email" type="email" required placeholder="name@example.com" class="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                  <input id="auth-email" type="email" required value="${esc(draftEmail)}" placeholder="name@example.com" class="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
                 </div>
                 <div>
-                  <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">รหัสผ่าน</label>
+                  <div class="flex items-center justify-between mb-1.5">
+                    <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300">รหัสผ่าน</label>
+                    ${ui.authMode === "login" ? `<button type="button" onclick="openForgotPasswordMode()" class="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline">ลืมรหัสผ่าน?</button>` : ""}
+                  </div>
                   <input id="auth-pass" type="password" required placeholder="${ui.authMode === "register" ? "อย่างน้อย 6 ตัวอักษร" : "กรอกรหัสผ่าน"}" class="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
                 </div>
                 ${ui.authMode === "register" ? `
@@ -563,9 +1087,15 @@
                   ${ui.authMode === "login" ? "เข้าสู่ระบบ" : "สร้างบัญชีผู้ใช้งาน"}
                 </button>
               </form>
-              <p class="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 text-center">
-                ข้อมูลการเงินถูกแยกเก็บเฉพาะบัญชีของคุณอย่างปลอดภัย และสำรองเป็นไฟล์ JSON/Excel ได้ทุกเวลา
-              </p>
+              <div class="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                <button type="button" onclick="openAdminPanel()" class="w-full min-h-[42px] rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 text-xs font-semibold flex items-center justify-center gap-2 transition-colors">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                  <span>ผู้ดูแลระบบ (จัดการบัญชีและรหัสผ่านผู้ใช้)</span>
+                </button>
+                <p class="text-xs text-slate-500 dark:text-slate-400 text-center">
+                  ข้อมูลการเงินถูกแยกเก็บเฉพาะบัญชีของคุณอย่างปลอดภัย และสำรองเป็นไฟล์ JSON/Excel ได้ทุกเวลา
+                </p>
+              </div>
             </div>
           </div>
         </div>`;
@@ -2918,6 +3448,7 @@
     }
 
     function renderSettings() {
+      const hasAdmin = Boolean(loadAdminConfig());
       return `
         <div class="max-w-2xl space-y-5">
           <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 space-y-4">
@@ -2927,6 +3458,42 @@
               <p class="text-xs text-slate-500">อีเมล: ${esc(currentUser.email)} • สกุลเงินหลัก: THB (฿)</p>
               <button type="submit" class="px-5 min-h-[42px] rounded-xl bg-blue-600 text-white text-xs font-semibold">บันทึกชื่อ</button>
             </form>
+          </div>
+          <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 class="text-base font-bold">เปลี่ยนรหัสผ่าน / รีเซ็ตรหัสผ่าน</h2>
+                <p class="text-xs text-slate-500 mt-0.5">เปลี่ยนรหัสผ่านเข้าสู่ระบบของบัญชีนี้ได้ทุกเวลา</p>
+              </div>
+              <button type="button" onclick="openSelfResetWithAdminModal()" class="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline">ลืมรหัสผ่านเดิม? รีเซ็ตด้วยรหัสแอดมิน</button>
+            </div>
+            <form onsubmit="handleChangeOwnPassword(event)" class="space-y-3">
+              <div>
+                <label class="block text-xs font-semibold mb-1">รหัสผ่านปัจจุบัน *</label>
+                <input id="set-cur-pass" type="password" required placeholder="กรอกรหัสผ่านเดิม" class="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm" />
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-semibold mb-1">รหัสผ่านใหม่ *</label>
+                  <input id="set-new-pass" type="password" required minlength="6" placeholder="อย่างน้อย 6 ตัวอักษร" class="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold mb-1">ยืนยันรหัสผ่านใหม่ *</label>
+                  <input id="set-confirm-pass" type="password" required minlength="6" placeholder="กรอกรหัสผ่านใหม่อีกครั้ง" class="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm" />
+                </div>
+              </div>
+              <button type="submit" class="px-5 min-h-[42px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold">บันทึกรหัสผ่านใหม่</button>
+            </form>
+          </div>
+          <div class="rounded-3xl bg-white dark:bg-slate-900 border border-indigo-200/80 dark:border-indigo-900/60 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <div class="flex items-center gap-2">
+                <p class="text-sm font-bold">ผู้ดูแลระบบ (Admin)</p>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${hasAdmin ? "bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300" : "bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300"}">${hasAdmin ? "ตั้งรหัสแล้ว" : "ยังไม่ตั้งรหัส"}</span>
+              </div>
+              <p class="text-xs text-slate-500 mt-0.5">ตั้งรหัสแอดมิน จัดการบัญชีผู้ใช้งาน รีเซ็ตรหัสผ่าน หรือเพิ่ม/ลบผู้ใช้</p>
+            </div>
+            <button type="button" onclick="openAdminPanel()" class="px-4 min-h-[44px] rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shrink-0">${hasAdmin ? "เข้าหน้าผู้ดูแลระบบ" : "ตั้งรหัสแอดมินครั้งแรก"}</button>
           </div>
           <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 space-y-3">
             <h2 class="text-base font-bold">ธีมสี (Dark Mode)</h2>
@@ -2966,6 +3533,82 @@
       currentUser.full_name = name;
       const users = loadUsers().map((u) => u.id === currentUser.id ? { ...u, full_name: name } : u);
       saveUsers(users); notify("อัปเดตชื่อเรียบร้อยแล้ว"); render();
+    }
+
+    async function handleChangeOwnPassword(e) {
+      e.preventDefault();
+      const curPass = document.getElementById("set-cur-pass").value;
+      const newPass = document.getElementById("set-new-pass").value;
+      const confirmPass = document.getElementById("set-confirm-pass").value;
+      const curHash = await hashPassword(curPass, currentUser.salt);
+      if (curHash !== currentUser.password_hash) {
+        return notify("รหัสผ่านปัจจุบันไม่ถูกต้อง", "error");
+      }
+      if (newPass.length < 6) {
+        return notify("รหัสผ่านใหม่ต้องมีอย่างน้อย 6 ตัวอักษร", "error");
+      }
+      if (newPass !== confirmPass) {
+        return notify("รหัสผ่านใหม่และยืนยันรหัสผ่านไม่ตรงกัน", "error");
+      }
+      const salt = uid("salt");
+      const password_hash = await hashPassword(newPass, salt);
+      const users = loadUsers().map((u) => u.id === currentUser.id ? { ...u, salt, password_hash } : u);
+      saveUsers(users);
+      currentUser = { ...currentUser, salt, password_hash };
+      notify("เปลี่ยนรหัสผ่านเรียบร้อยแล้ว");
+      render();
+    }
+
+    function openSelfResetWithAdminModal() {
+      const hasAdmin = Boolean(loadAdminConfig());
+      if (!hasAdmin) {
+        openModal("ยังไม่ได้ตั้งรหัสแอดมิน", `
+          <div class="space-y-3.5 text-xs">
+            <p class="text-slate-600 dark:text-slate-300 leading-relaxed">กรุณาตั้งรหัสแอดมินครั้งแรกก่อน เพื่อใช้ยืนยันสิทธิ์ในการรีเซ็ตรหัสผ่านบัญชีผู้ใช้งาน</p>
+            <button type="button" onclick="openAdminPanel()" class="w-full min-h-[44px] rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold">ตั้งรหัสแอดมินครั้งแรก</button>
+          </div>`);
+        return;
+      }
+      openModal("รีเซ็ตรหัสผ่านด้วยรหัสแอดมิน", `
+        <form onsubmit="handleSelfResetWithAdmin(event)" class="space-y-3.5">
+          <div class="rounded-2xl bg-slate-50 dark:bg-slate-800/70 p-3.5 text-xs">
+            <p class="font-bold text-slate-900 dark:text-white">${esc(currentUser.full_name)}</p>
+            <p class="text-slate-500 mt-0.5">${esc(currentUser.email)}</p>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">รหัสแอดมิน (Admin Passcode) *</label>
+            <input id="self-rst-admin" type="password" required placeholder="กรอกรหัสแอดมินเพื่อยืนยันสิทธิ์" class="w-full min-h-[44px] px-3.5 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-slate-50 dark:bg-slate-800 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">รหัสผ่านใหม่ *</label>
+            <input id="self-rst-pass" type="password" required minlength="6" placeholder="อย่างน้อย 6 ตัวอักษร" class="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">ยืนยันรหัสผ่านใหม่ *</label>
+            <input id="self-rst-confirm" type="password" required minlength="6" placeholder="กรอกรหัสผ่านใหม่อีกครั้ง" class="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm" />
+          </div>
+          <button type="submit" class="w-full min-h-[46px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">รีเซ็ตรหัสผ่านใหม่</button>
+        </form>`);
+    }
+
+    async function handleSelfResetWithAdmin(e) {
+      e.preventDefault();
+      const cfg = loadAdminConfig();
+      if (!cfg) return notify("ยังไม่ได้ตั้งรหัสแอดมิน", "error");
+      const adminPass = document.getElementById("self-rst-admin").value;
+      const newPass = document.getElementById("self-rst-pass").value;
+      const confirmPass = document.getElementById("self-rst-confirm").value;
+      const adminHash = await hashPassword(adminPass, cfg.salt);
+      if (adminHash !== cfg.passcode_hash) return notify("รหัสแอดมินไม่ถูกต้อง", "error");
+      if (newPass.length < 6) return notify("รหัสผ่านใหม่ต้องมีอย่างน้อย 6 ตัวอักษร", "error");
+      if (newPass !== confirmPass) return notify("รหัสผ่านใหม่และยืนยันรหัสผ่านไม่ตรงกัน", "error");
+      const salt = uid("salt");
+      const password_hash = await hashPassword(newPass, salt);
+      saveUsers(loadUsers().map((u) => u.id === currentUser.id ? { ...u, salt, password_hash } : u));
+      currentUser = { ...currentUser, salt, password_hash };
+      closeModal();
+      notify("รีเซ็ตรหัสผ่านเรียบร้อยแล้ว");
+      render();
     }
 
     function downloadJsonBackup() {
@@ -3054,8 +3697,9 @@
 
     function render() {
       const root = document.getElementById("app");
-      if (!currentUser) { root.innerHTML = renderAuthScreen(); return; }
       const dark = applyTheme();
+      if (ui.adminOpen) { root.innerHTML = renderAdminScreen(); return; }
+      if (!currentUser) { root.innerHTML = renderAuthScreen(); return; }
       const curNav = NAV_ITEMS.find((n) => n.id === ui.page) || NAV_ITEMS[0];
       const pageHtml = {
         dashboard: renderDashboard, transactions: renderTransactions, add: renderAddPage,
