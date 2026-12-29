@@ -143,6 +143,26 @@ export interface TitlePreset {
   created_at: string;
 }
 
+export interface MonthlyBill {
+  id: string;
+  user_id: string;
+  month: string; // YYYY-MM
+  title: string;
+  amount: number;
+  due_day: number | null;
+  category_id: string | null;
+  person_name: string;
+  is_recurring: boolean;
+  is_paid: boolean;
+  paid_amount: number | null;
+  paid_date: string | null;
+  paid_account_id: string | null;
+  paid_transaction_id: string | null;
+  note: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface BackupPayload {
   version: string;
   exported_at: string;
@@ -155,4 +175,5 @@ export interface BackupPayload {
   title_presets?: TitlePreset[];
   debts?: Debt[];
   debt_payments?: DebtPayment[];
+  monthly_bills?: MonthlyBill[];
 }

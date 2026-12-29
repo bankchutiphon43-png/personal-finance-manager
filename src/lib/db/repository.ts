@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { getSqliteDb, runInSqliteTransaction } from "@/lib/db/sqlite";
 import { createSupabaseServerClient, isSupabaseConfigured } from "@/lib/supabase/server";
-import { roundMoney } from "@/lib/format";
+import { roundMoney, shiftMonth } from "@/lib/format";
 import type {
   Account,
   AccountType,
@@ -12,6 +12,7 @@ import type {
   Debt,
   DebtPayment,
   DebtType,
+  MonthlyBill,
   SavingsGoal,
   SavingsTransaction,
   SavingsTxType,
@@ -1659,6 +1660,347 @@ export async function deleteDebtPayment(userId: string, id: string): Promise<voi
 }
 
 // ============================================================================
+// MONTHLY BILLS (รายการที่ต้องจ่ายประจำเดือน)
+// ============================================================================
+
+function mapSqliteMonthlyBill(row: Record<string, unknown>): MonthlyBill {
+  return {
+    id: String(row.id),
+    user_id: String(row.user_id),
+    month: String(row.month),
+    title: String(row.title),
+    amount: roundMoney(Number(row.amount)),
+    due_day: row.due_day !== null && row.due_day !== undefined ? Number(row.due_day) : null,
+    category_id: row.category_id ? String(row.category_id) : null,
+    person_name: String(row.person_name ?? ""),
+    is_recurring: Boolean(row.is_recurring),
+    is_paid: Boolean(row.is_paid),
+    paid_amount: row.paid_amount !== null && row.paid_amount !== undefined ? roundMoney(Number(row.paid_amount)) : null,
+    paid_date: row.paid_date ? String(row.paid_date) : null,
+    paid_account_id: row.paid_account_id ? String(row.paid_account_id) : null,
+    paid_transaction_id: row.paid_transaction_id ? String(row.paid_transaction_id) : null,
+    note: String(row.note ?? ""),
+    created_at: String(row.created_at),
+    updated_at: String(row.updated_at),
+  };
+}
+
+function mapSupabaseMonthlyBill(row: Record<string, unknown>): MonthlyBill {
+  return {
+    id: String(row.id),
+    user_id: String(row.user_id),
+    month: String(row.month),
+    title: String(row.title),
+    amount: roundMoney(Number(row.amount)),
+    due_day: row.due_day !== null && row.due_day !== undefined ? Number(row.due_day) : null,
+    category_id: row.category_id ? String(row.category_id) : null,
+    person_name: String(row.person_name ?? ""),
+    is_recurring: Boolean(row.is_recurring),
+    is_paid: Boolean(row.is_paid),
+    paid_amount: row.paid_amount !== null && row.paid_amount !== undefined ? roundMoney(Number(row.paid_amount)) : null,
+    paid_date: row.paid_date ? String(row.paid_date) : null,
+    paid_account_id: row.paid_account_id ? String(row.paid_account_id) : null,
+    paid_transaction_id: row.paid_transaction_id ? String(row.paid_transaction_id) : null,
+    note: String(row.note ?? ""),
+    created_at: String(row.created_at),
+    updated_at: String(row.updated_at),
+  };
+}
+
+export async function listMonthlyBills(userId: string): Promise<MonthlyBill[]> {
+  if (isSupabaseConfigured()) {
+    const sb = await createSupabaseServerClient();
+    const { data, error } = await sb
+      .from("monthly_bills")
+      .select("*")
+      .eq("user_id", userId)
+      .order("month", { ascending: false })
+      .order("is_paid", { ascending: true })
+      .order("due_day", { ascending: true, nullsFirst: false })
+      .order("created_at", { ascending: false });
+    if (error) throw new Error(error.message);
+    return (data ?? []).map((r) => mapSupabaseMonthlyBill(r as Record<string, unknown>));
+  }
+  const db = getSqliteDb();
+  const rows = db
+    .prepare(
+      `SELECT * FROM monthly_bills
+       WHERE user_id = ?
+       ORDER BY month DESC, is_paid ASC, COALESCE(due_day, 99) ASC, created_at DESC`
+    )
+    .all(userId) as Record<string, unknown>[];
+  return rows.map(mapSqliteMonthlyBill);
+}
+
+export async function createMonthlyBill(
+  userId: string,
+  input: {
+    month: string;
+    title: string;
+    amount: number;
+    due_day?: number | null;
+    category_id?: string | null;
+    person_name?: string;
+    is_recurring?: boolean;
+    note?: string;
+  }
+): Promise<MonthlyBill> {
+  const title = input.title.trim();
+  const amount = roundMoney(input.amount);
+  const dueDay = input.due_day ?? null;
+  const categoryId = input.category_id || null;
+  const personName = (input.person_name ?? "").trim();
+  const isRecurring = input.is_recurring ?? true;
+  const note = (input.note ?? "").trim();
+
+  if (isSupabaseConfigured()) {
+    const sb = await createSupabaseServerClient();
+    const { data, error } = await sb
+      .from("monthly_bills")
+      .insert({
+        user_id: userId,
+        month: input.month,
+        title,
+        amount,
+        due_day: dueDay,
+        category_id: categoryId,
+        person_name: personName,
+        is_recurring: isRecurring,
+        note,
+      })
+      .select("*")
+      .single();
+    if (error || !data) throw new Error(error?.message || "เพิ่มรายการที่ต้องจ่ายไม่สำเร็จ");
+    return mapSupabaseMonthlyBill(data as Record<string, unknown>);
+  }
+
+  const db = getSqliteDb();
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO monthly_bills
+      (id, user_id, month, title, amount, due_day, category_id, person_name, is_recurring, is_paid, note, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`
+  ).run(id, userId, input.month, title, amount, dueDay, categoryId, personName, isRecurring ? 1 : 0, note, now, now);
+
+  const row = db.prepare("SELECT * FROM monthly_bills WHERE id = ?").get(id) as Record<string, unknown>;
+  return mapSqliteMonthlyBill(row);
+}
+
+export async function updateMonthlyBill(
+  userId: string,
+  id: string,
+  input: {
+    month: string;
+    title: string;
+    amount: number;
+    due_day?: number | null;
+    category_id?: string | null;
+    person_name?: string;
+    is_recurring?: boolean;
+    note?: string;
+  }
+): Promise<MonthlyBill> {
+  const title = input.title.trim();
+  const amount = roundMoney(input.amount);
+  const dueDay = input.due_day ?? null;
+  const categoryId = input.category_id || null;
+  const personName = (input.person_name ?? "").trim();
+  const isRecurring = input.is_recurring ?? true;
+  const note = (input.note ?? "").trim();
+
+  if (isSupabaseConfigured()) {
+    const sb = await createSupabaseServerClient();
+    const { data, error } = await sb
+      .from("monthly_bills")
+      .update({
+        month: input.month,
+        title,
+        amount,
+        due_day: dueDay,
+        category_id: categoryId,
+        person_name: personName,
+        is_recurring: isRecurring,
+        note,
+      })
+      .eq("id", id)
+      .eq("user_id", userId)
+      .select("*")
+      .single();
+    if (error || !data) throw new Error(error?.message || "แก้ไขรายการที่ต้องจ่ายไม่สำเร็จ");
+    return mapSupabaseMonthlyBill(data as Record<string, unknown>);
+  }
+
+  const db = getSqliteDb();
+  const now = new Date().toISOString();
+  const res = db
+    .prepare(
+      `UPDATE monthly_bills
+       SET month = ?, title = ?, amount = ?, due_day = ?, category_id = ?, person_name = ?, is_recurring = ?, note = ?, updated_at = ?
+       WHERE id = ? AND user_id = ?`
+    )
+    .run(input.month, title, amount, dueDay, categoryId, personName, isRecurring ? 1 : 0, note, now, id, userId);
+  if (res.changes === 0) throw new Error("ไม่พบรายการที่ต้องจ่าย");
+  const row = db.prepare("SELECT * FROM monthly_bills WHERE id = ? AND user_id = ?").get(id, userId) as Record<string, unknown>;
+  return mapSqliteMonthlyBill(row);
+}
+
+export async function payOrUnpayMonthlyBill(
+  userId: string,
+  id: string,
+  input: {
+    action: "pay" | "unpay";
+    paid_amount?: number;
+    paid_date?: string;
+    record_transaction?: boolean;
+    account_id?: string | null;
+  }
+): Promise<{ bill: MonthlyBill; transaction: Transaction | null }> {
+  const allBills = await listMonthlyBills(userId);
+  const existing = allBills.find((b) => b.id === id);
+  if (!existing) throw new Error("ไม่พบรายการที่ต้องจ่าย");
+
+  if (input.action === "unpay") {
+    if (isSupabaseConfigured()) {
+      const sb = await createSupabaseServerClient();
+      const { data, error } = await sb
+        .from("monthly_bills")
+        .update({
+          is_paid: false,
+          paid_amount: null,
+          paid_date: null,
+          paid_account_id: null,
+          paid_transaction_id: null,
+        })
+        .eq("id", id)
+        .eq("user_id", userId)
+        .select("*")
+        .single();
+      if (error || !data) throw new Error(error?.message || "อัปเดตสถานะไม่สำเร็จ");
+      return { bill: mapSupabaseMonthlyBill(data as Record<string, unknown>), transaction: null };
+    }
+    const db = getSqliteDb();
+    const now = new Date().toISOString();
+    db.prepare(
+      `UPDATE monthly_bills
+       SET is_paid = 0, paid_amount = NULL, paid_date = NULL, paid_account_id = NULL, paid_transaction_id = NULL, updated_at = ?
+       WHERE id = ? AND user_id = ?`
+    ).run(now, id, userId);
+    const row = db.prepare("SELECT * FROM monthly_bills WHERE id = ? AND user_id = ?").get(id, userId) as Record<string, unknown>;
+    return { bill: mapSqliteMonthlyBill(row), transaction: null };
+  }
+
+  const paidAmount = roundMoney(input.paid_amount ?? existing.amount);
+  const paidDate = input.paid_date || new Date().toISOString().slice(0, 10);
+  const accountId = input.record_transaction && input.account_id ? input.account_id : null;
+
+  let createdTx: Transaction | null = null;
+  if (input.record_transaction && accountId) {
+    let categoryId = existing.category_id;
+    if (!categoryId) {
+      const cats = await listCategories(userId);
+      categoryId = cats.find((c) => c.type === "expense")?.id ?? null;
+    }
+    const txResult = await createTransaction(userId, {
+      type: "expense",
+      title: existing.title,
+      amount: paidAmount,
+      transaction_date: paidDate,
+      category_id: categoryId,
+      account_id: accountId,
+      to_account_id: null,
+      person_name: existing.person_name || "",
+      note: existing.note ? `จ่ายบิลประจำเดือน: ${existing.note}` : "จ่ายบิลประจำเดือน",
+      receipt_url: null,
+      idempotency_key: null,
+    });
+    createdTx = txResult.transaction;
+  }
+
+  if (isSupabaseConfigured()) {
+    const sb = await createSupabaseServerClient();
+    const { data, error } = await sb
+      .from("monthly_bills")
+      .update({
+        is_paid: true,
+        paid_amount: paidAmount,
+        paid_date: paidDate,
+        paid_account_id: accountId,
+        paid_transaction_id: createdTx?.id ?? null,
+      })
+      .eq("id", id)
+      .eq("user_id", userId)
+      .select("*")
+      .single();
+    if (error || !data) throw new Error(error?.message || "อัปเดตสถานะการจ่ายไม่สำเร็จ");
+    return { bill: mapSupabaseMonthlyBill(data as Record<string, unknown>), transaction: createdTx };
+  }
+
+  const db = getSqliteDb();
+  const now = new Date().toISOString();
+  db.prepare(
+    `UPDATE monthly_bills
+     SET is_paid = 1, paid_amount = ?, paid_date = ?, paid_account_id = ?, paid_transaction_id = ?, updated_at = ?
+     WHERE id = ? AND user_id = ?`
+  ).run(paidAmount, paidDate, accountId, createdTx?.id ?? null, now, id, userId);
+  const row = db.prepare("SELECT * FROM monthly_bills WHERE id = ? AND user_id = ?").get(id, userId) as Record<string, unknown>;
+  return { bill: mapSqliteMonthlyBill(row), transaction: createdTx };
+}
+
+export async function copyRecurringBillsFromPrevMonth(
+  userId: string,
+  targetMonth: string
+): Promise<MonthlyBill[]> {
+  const prevMonth = shiftMonth(targetMonth, -1);
+  const all = await listMonthlyBills(userId);
+  const existingKeys = new Set(
+    all
+      .filter((b) => b.month === targetMonth)
+      .map((b) => b.title.trim().toLowerCase().replace(/\s+/g, " "))
+  );
+  const sources = all.filter(
+    (b) =>
+      b.month === prevMonth &&
+      b.is_recurring &&
+      !existingKeys.has(b.title.trim().toLowerCase().replace(/\s+/g, " "))
+  );
+
+  const created: MonthlyBill[] = [];
+  for (const s of sources) {
+    const bill = await createMonthlyBill(userId, {
+      month: targetMonth,
+      title: s.title,
+      amount: s.amount,
+      due_day: s.due_day,
+      category_id: s.category_id,
+      person_name: s.person_name,
+      is_recurring: true,
+      note: s.note,
+    });
+    created.push(bill);
+  }
+  return created;
+}
+
+export async function deleteMonthlyBill(userId: string, id: string): Promise<void> {
+  if (isSupabaseConfigured()) {
+    const sb = await createSupabaseServerClient();
+    const { error } = await sb
+      .from("monthly_bills")
+      .delete()
+      .eq("id", id)
+      .eq("user_id", userId);
+    if (error) throw new Error(error.message);
+    return;
+  }
+  const db = getSqliteDb();
+  const res = db
+    .prepare("DELETE FROM monthly_bills WHERE id = ? AND user_id = ?")
+    .run(id, userId);
+  if (res.changes === 0) throw new Error("ไม่พบรายการที่ต้องจ่าย");
+}
+
+// ============================================================================
 // FULL BACKUP EXPORT
 // ============================================================================
 
@@ -1673,6 +2015,7 @@ export async function exportUserBackup(userId: string): Promise<BackupPayload> {
     title_presets,
     debts,
     debt_payments,
+    monthly_bills,
   ] = await Promise.all([
     listAccounts(userId),
     listCategories(userId),
@@ -1683,6 +2026,7 @@ export async function exportUserBackup(userId: string): Promise<BackupPayload> {
     listTitlePresets(userId),
     listDebts(userId),
     listDebtPayments(userId),
+    listMonthlyBills(userId),
   ]);
 
   return {
@@ -1697,5 +2041,6 @@ export async function exportUserBackup(userId: string): Promise<BackupPayload> {
     title_presets,
     debts,
     debt_payments,
+    monthly_bills,
   };
 }

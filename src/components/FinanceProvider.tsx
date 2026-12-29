@@ -15,6 +15,7 @@ import type {
   Category,
   Debt,
   DebtPayment,
+  MonthlyBill,
   SavingsGoal,
   SavingsTransaction,
   ThemePreference,
@@ -45,6 +46,7 @@ interface FinanceContextValue {
   titlePresets: TitlePreset[];
   debts: Debt[];
   debtPayments: DebtPayment[];
+  monthlyBills: MonthlyBill[];
   loading: boolean;
   error: string | null;
   theme: ThemePreference;
@@ -93,6 +95,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const [titlePresets, setTitlePresets] = useState<TitlePreset[]>([]);
   const [debts, setDebts] = useState<Debt[]>([]);
   const [debtPayments, setDebtPayments] = useState<DebtPayment[]>([]);
+  const [monthlyBills, setMonthlyBills] = useState<MonthlyBill[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [theme, setThemeState] = useState<ThemePreference>("system");
@@ -200,6 +203,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         setTitlePresets(data.title_presets ?? []);
         setDebts(data.debts ?? []);
         setDebtPayments(data.debt_payments ?? []);
+        setMonthlyBills(data.monthly_bills ?? []);
         if (data.user?.theme) {
           setThemeState(data.user.theme);
           if (typeof window !== "undefined") {
@@ -233,6 +237,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       setTitlePresets([]);
       setDebts([]);
       setDebtPayments([]);
+      setMonthlyBills([]);
       router.replace("/auth");
       notify("ออกจากระบบเรียบร้อยแล้ว", "info");
     }
@@ -253,6 +258,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       titlePresets,
       debts,
       debtPayments,
+      monthlyBills,
       loading,
       error,
       theme,
@@ -277,6 +283,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       titlePresets,
       debts,
       debtPayments,
+      monthlyBills,
       loading,
       error,
       theme,

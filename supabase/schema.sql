@@ -533,6 +533,51 @@ create policy "debt_payments_insert_own" on public.debt_payments
 create policy "debt_payments_delete_own" on public.debt_payments
   for delete using (auth.uid() = user_id);
 
+-- MONTHLY BILLS (รายการที่ต้องจ่ายประจำเดือน)
+create table if not exists public.monthly_bills (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  month text not null check (month ~ '^\d{4}-\d{2}$'),
+  title text not null,
+  amount numeric(14,2) not null check (amount > 0),
+  due_day int check (due_day is null or (due_day >= 1 and due_day <= 31)),
+  category_id uuid references public.categories(id) on delete set null,
+  person_name text not null default '',
+  is_recurring boolean not null default true,
+  is_paid boolean not null default false,
+  paid_amount numeric(14,2) check (paid_amount is null or paid_amount > 0),
+  paid_date date,
+  paid_account_id uuid references public.accounts(id) on delete set null,
+  paid_transaction_id uuid references public.transactions(id) on delete set null,
+  note text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_monthly_bills_user_month
+  on public.monthly_bills(user_id, month, is_paid, due_day);
+
+drop trigger if exists trg_monthly_bills_updated_at on public.monthly_bills;
+create trigger trg_monthly_bills_updated_at before update on public.monthly_bills
+  for each row execute function public.set_updated_at();
+
+alter table public.monthly_bills enable row level security;
+
+create policy "monthly_bills_select_own" on public.monthly_bills
+  for select using (auth.uid() = user_id);
+create policy "monthly_bills_insert_own" on public.monthly_bills
+  for insert with check (
+    auth.uid() = user_id
+    and (category_id is null or exists (select 1 from public.categories c where c.id = category_id and c.user_id = auth.uid()))
+  );
+create policy "monthly_bills_update_own" on public.monthly_bills
+  for update using (auth.uid() = user_id) with check (
+    auth.uid() = user_id
+    and (category_id is null or exists (select 1 from public.categories c where c.id = category_id and c.user_id = auth.uid()))
+  );
+create policy "monthly_bills_delete_own" on public.monthly_bills
+  for delete using (auth.uid() = user_id);
+
 -- ============================================================================
 -- STORAGE BUCKET FOR RECEIPT IMAGES (Private per-user folder)
 -- ============================================================================

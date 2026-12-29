@@ -189,3 +189,30 @@ export const debtPaymentSchema = z.object({
   payment_date: dateString,
   note: z.string().max(300, "หมายเหตุยาวเกิน 300 ตัวอักษร").default(""),
 });
+
+export const monthlyBillSchema = z.object({
+  month: z.string().regex(/^\d{4}-\d{2}$/, "รูปแบบเดือนไม่ถูกต้อง (YYYY-MM)"),
+  title: z
+    .string()
+    .trim()
+    .min(1, "กรุณากรอกชื่อรายการที่ต้องจ่าย")
+    .max(120, "ชื่อรายการยาวเกิน 120 ตัวอักษร"),
+  amount: moneyAmount,
+  due_day: z.number().int().min(1).max(31).nullable().optional(),
+  category_id: z.string().nullable().optional(),
+  person_name: z.string().trim().max(100, "ชื่อผู้รับเงินยาวเกิน 100 ตัวอักษร").default(""),
+  is_recurring: z.boolean().default(true),
+  note: z.string().max(300, "หมายเหตุยาวเกิน 300 ตัวอักษร").default(""),
+});
+
+export const payMonthlyBillSchema = z.object({
+  action: z.enum(["pay", "unpay"]),
+  paid_amount: moneyAmount.optional(),
+  paid_date: dateString.optional(),
+  record_transaction: z.boolean().optional().default(true),
+  account_id: z.string().nullable().optional(),
+});
+
+export const copyRecurringBillsSchema = z.object({
+  month: z.string().regex(/^\d{4}-\d{2}$/, "รูปแบบเดือนไม่ถูกต้อง (YYYY-MM)"),
+});

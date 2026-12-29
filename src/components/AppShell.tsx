@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import {
   ArrowLeftRight,
   BarChart3,
+  CalendarClock,
   Grid2X2,
   LayoutDashboard,
   LogOut,
@@ -34,6 +35,7 @@ export const MAIN_NAV_ITEMS = [
   { href: "/budgets", label: "งบประมาณ", shortLabel: "งบประมาณ", icon: Target },
   { href: "/savings", label: "เงินออม", shortLabel: "เงินออม", icon: PiggyBank },
   { href: "/debts", label: "หนี้สิน", shortLabel: "หนี้สิน", icon: ReceiptText },
+  { href: "/bills", label: "ต้องจ่ายเดือนนี้", shortLabel: "ต้องจ่าย", icon: CalendarClock },
   { href: "/settings", label: "ตั้งค่า", shortLabel: "ตั้งค่า", icon: Settings },
 ] as const;
 

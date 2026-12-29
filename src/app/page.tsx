@@ -77,6 +77,7 @@ export default function DashboardPage() {
     accounts,
     transactions,
     savingsGoals,
+    monthlyBills,
     accountMap,
     categoryMap,
     resolvedDark,
@@ -84,6 +85,22 @@ export default function DashboardPage() {
 
   const currentMonth = getCurrentMonthISO();
   const prevMonth = shiftMonth(currentMonth, -1);
+
+  const monthBillsSummary = useMemo(() => {
+    const bills = monthlyBills
+      .filter((b) => b.month === currentMonth)
+      .sort((a, b) => {
+        if (a.is_paid !== b.is_paid) return a.is_paid ? 1 : -1;
+        return (a.due_day ?? 99) - (b.due_day ?? 99);
+      });
+    const unpaid = bills.filter((b) => !b.is_paid);
+    const paid = bills.filter((b) => b.is_paid);
+    const totalDue = bills.reduce((s, b) => s + b.amount, 0);
+    const paidTotal = paid.reduce((s, b) => s + (b.paid_amount ?? b.amount), 0);
+    const remainingTotal = unpaid.reduce((s, b) => s + b.amount, 0);
+    const pct = totalDue > 0 ? Math.min(100, (paidTotal / totalDue) * 100) : 0;
+    return { bills, unpaid, paid, totalDue, paidTotal, remainingTotal, pct };
+  }, [monthlyBills, currentMonth]);
 
   const metrics = useMemo(() => {
     const totalBalance = accounts.reduce((sum, a) => sum + a.balance, 0);
@@ -326,6 +343,123 @@ export default function DashboardPage() {
               <DeltaBadge current={metrics.thisNet} previous={metrics.prevNet} />
             </div>
           </div>
+        </section>
+
+        {/* Monthly Bills Summary Widget */}
+        <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <span>รายการที่ต้องจ่ายเดือนนี้ ({formatThaiMonth(currentMonth, "short")})</span>
+                {monthBillsSummary.unpaid.length > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-[11px] font-semibold">
+                    ค้าง {monthBillsSummary.unpaid.length}
+                  </span>
+                )}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                {monthBillsSummary.bills.length === 0
+                  ? "วางแผนบิลและค่าใช้จ่ายประจำเดือนนี้ไว้ล่วงหน้า"
+                  : `จ่ายแล้ว ${monthBillsSummary.paid.length}/${monthBillsSummary.bills.length} รายการ`}
+              </p>
+            </div>
+            <Link
+              href="/bills"
+              className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-0.5"
+            >
+              จัดการทั้งหมด <ChevronRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
+
+          {monthBillsSummary.bills.length === 0 ? (
+            <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                ยังไม่มีรายการที่ต้องจ่ายในเดือน{formatThaiMonth(currentMonth)} เช่น ค่าเช่า ค่าไฟ ค่าเน็ต ผ่อนชำระ
+              </p>
+              <Link
+                href="/bills"
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shrink-0 self-start sm:self-auto"
+              >
+                + สร้างรายการที่ต้องจ่าย
+              </Link>
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-3 gap-2.5">
+                <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/70 px-3 py-2.5">
+                  <p className="text-[11px] text-slate-500">ต้องจ่ายรวม</p>
+                  <p className="text-xs sm:text-sm font-bold tabular-nums mt-0.5">
+                    {formatTHB(monthBillsSummary.totalDue)}
+                  </p>
+                </div>
+                <div className="rounded-2xl bg-emerald-50/70 dark:bg-emerald-500/10 px-3 py-2.5">
+                  <p className="text-[11px] text-emerald-700 dark:text-emerald-300">จ่ายแล้ว</p>
+                  <p className="text-xs sm:text-sm font-bold tabular-nums text-emerald-600 dark:text-emerald-400 mt-0.5">
+                    {formatTHB(monthBillsSummary.paidTotal)}
+                  </p>
+                </div>
+                <div className="rounded-2xl bg-rose-50/70 dark:bg-rose-500/10 px-3 py-2.5">
+                  <p className="text-[11px] text-rose-700 dark:text-rose-300">คงเหลือต้องจ่าย</p>
+                  <p className="text-xs sm:text-sm font-bold tabular-nums text-rose-600 dark:text-rose-400 mt-0.5">
+                    {formatTHB(monthBillsSummary.remainingTotal)}
+                  </p>
+                </div>
+              </div>
+              <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-emerald-500 transition-all"
+                  style={{ width: `${monthBillsSummary.pct}%` }}
+                />
+              </div>
+              {monthBillsSummary.unpaid.length > 0 ? (
+                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {monthBillsSummary.unpaid.slice(0, 4).map((b) => {
+                    const cat = b.category_id ? categoryMap.get(b.category_id) : null;
+                    return (
+                      <div key={b.id} className="py-2.5 flex items-center justify-between gap-2.5">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ background: cat?.color || "#6366F1" }}
+                            />
+                            <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white truncate">
+                              {b.title}
+                            </p>
+                            {b.due_day && (
+                              <span className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 text-[10px] font-semibold">
+                                วันที่ {b.due_day}
+                              </span>
+                            )}
+                          </div>
+                          {b.person_name && (
+                            <p className="text-[11px] text-slate-400 mt-0.5 truncate">
+                              จ่ายให้: {b.person_name}
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-xs sm:text-sm font-bold tabular-nums text-rose-600 dark:text-rose-400">
+                            {formatTHB(b.amount)}
+                          </span>
+                          <Link
+                            href="/bills"
+                            className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold"
+                          >
+                            จ่ายแล้ว
+                          </Link>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 text-center py-1">
+                  จ่ายครบทุกรายการในเดือนนี้เรียบร้อยแล้ว!
+                </p>
+              )}
+            </>
+          )}
         </section>
 
         {/* Charts Row: 6-Month Bar Chart + Expense Breakdown Donut */}
