@@ -8,7 +8,7 @@ import { ConfirmDeleteModal } from "@/components/ConfirmDeleteModal";
 import { apiRequest, useFinance } from "@/components/FinanceProvider";
 import {
   computeDebtExpenseSync,
-  getDebtExpenseTitles,
+  getDebtTitleCandidates,
   type SyncedDebtTxEntry,
 } from "@/lib/debt-sync";
 import { formatTHB, formatThaiDate, getTodayISO, roundMoney } from "@/lib/format";
@@ -71,10 +71,17 @@ export default function DebtsPage() {
     [debts, transactions, categoryMap]
   );
 
-  const debtExpenseTitles = useMemo(
-    () => getDebtExpenseTitles(transactions, categoryMap),
-    [transactions, categoryMap]
+  const titleCandidates = useMemo(
+    () => getDebtTitleCandidates(transactions, titlePresets, categoryMap),
+    [transactions, titlePresets, categoryMap]
   );
+
+  const applyTitleCandidate = (title: string, personName?: string) => {
+    setName(title);
+    if (personName && !creditor.trim()) {
+      setCreditor(personName);
+    }
+  };
 
   const existingPeople = useMemo(() => {
     const set = new Set<string>();
@@ -722,44 +729,78 @@ export default function DebtsPage() {
               </div>
               <div>
                 <label className="block text-xs font-semibold mb-1">ชื่อรายการหนี้สิน *</label>
-                <input
-                  type="text"
-                  list="debt-expense-title-list"
-                  required
-                  maxLength={120}
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="เช่น บัตรเครดิตกสิกร, ผ่อนรถยนต์, ยืมคุณแม่"
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
-                />
-                <datalist id="debt-expense-title-list">
-                  {debtExpenseTitles.map((t) => (
-                    <option key={t} value={t} />
-                  ))}
-                </datalist>
-                {debtExpenseTitles.length > 0 ? (
-                  <div className="mt-2 space-y-1">
-                    <p className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">
-                      ดึงชื่อจากรายจ่ายหมวด “หนี้สิน” ที่มีอยู่แล้ว (เพื่อให้ซิงก์ยอดอัตโนมัติ):
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {debtExpenseTitles.slice(0, 8).map((t) => (
-                        <button
-                          key={t}
-                          type="button"
-                          onClick={() => setName(t)}
-                          className="px-2.5 py-1 rounded-full bg-blue-50 hover:bg-blue-100 dark:bg-blue-500/15 dark:hover:bg-blue-500/25 text-blue-700 dark:text-blue-300 text-[11px] font-medium"
-                        >
-                          {t}
-                        </button>
-                      ))}
-                    </div>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    list="debt-expense-title-list"
+                    required
+                    maxLength={120}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="พิมพ์เอง หรือเลือกจากรายจ่าย"
+                    className="flex-1 min-w-0 min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
+                  />
+                  <datalist id="debt-expense-title-list">
+                    {titleCandidates.allTitles.map((t) => (
+                      <option key={t.title} value={t.title} />
+                    ))}
+                  </datalist>
+                  {titleCandidates.allTitles.length > 0 && (
+                    <select
+                      aria-label="เลือกชื่อจากรายจ่ายที่มีอยู่แล้ว"
+                      value=""
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (!val) return;
+                        const found = titleCandidates.allTitles.find((x) => x.title === val);
+                        applyTitleCandidate(val, found?.person_name);
+                      }}
+                      className="max-w-[144px] min-h-[44px] px-2 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 text-xs font-semibold shrink-0"
+                    >
+                      <option value="">เลือกเดิม ({titleCandidates.allTitles.length})</option>
+                      {titleCandidates.debtTitles.length > 0 && (
+                        <optgroup label="หมวดหนี้สิน (ซิงก์อัตโนมัติ)">
+                          {titleCandidates.debtTitles.map((t) => (
+                            <option key={`d-${t.title}`} value={t.title}>
+                              {t.title}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {titleCandidates.otherTitles.length > 0 && (
+                        <optgroup label="รายจ่าย / รายการล่วงหน้าอื่น">
+                          {titleCandidates.otherTitles.map((t) => (
+                            <option key={`o-${t.title}`} value={t.title}>
+                              {t.title}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                  )}
+                </div>
+                {titleCandidates.allTitles.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 mt-2">
+                    {titleCandidates.allTitles.slice(0, 8).map((t) => (
+                      <button
+                        key={t.title}
+                        type="button"
+                        onClick={() => applyTitleCandidate(t.title, t.person_name)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${
+                          t.isDebtCat
+                            ? "bg-blue-50 hover:bg-blue-100 dark:bg-blue-500/15 dark:hover:bg-blue-500/25 text-blue-700 dark:text-blue-300"
+                            : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200"
+                        }`}
+                      >
+                        {t.title}
+                        {t.isDebtCat ? " ★" : ""}
+                      </button>
+                    ))}
                   </div>
-                ) : (
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    ตั้งชื่อให้ตรงกับชื่อรายการในหมวด “หนี้สิน” เพื่อดึงยอดจ่ายมาหักอัตโนมัติ
-                  </p>
                 )}
+                <p className="text-[11px] text-slate-400 mt-1">
+                  ตั้งชื่อให้ตรงกับรายจ่ายในหมวด “หนี้สิน” เพื่อดึงยอดจ่ายมาหักอัตโนมัติ
+                </p>
               </div>
               <div>
                 <label className="block text-xs font-semibold mb-1">
@@ -800,7 +841,7 @@ export default function DebtsPage() {
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-2.5">
-                <div>
+                <div className="min-w-0">
                   <label className="block text-xs font-semibold mb-1">ยอดหนี้ทั้งหมด (บาท) *</label>
                   <input
                     type="number"
@@ -811,10 +852,10 @@ export default function DebtsPage() {
                     value={totalAmount}
                     onChange={(e) => setTotalAmount(e.target.value)}
                     placeholder="0.00"
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-bold tabular-nums"
+                    className="w-full min-w-0 h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-bold tabular-nums"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="block text-xs font-semibold mb-1">
                     จ่ายไปแล้วก่อนหน้า (บาท)
                   </label>
@@ -826,7 +867,7 @@ export default function DebtsPage() {
                     value={paidAmount}
                     onChange={(e) => setPaidAmount(e.target.value)}
                     placeholder="0.00"
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-bold tabular-nums"
+                    className="w-full min-w-0 h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-bold tabular-nums"
                   />
                 </div>
               </div>
@@ -837,16 +878,16 @@ export default function DebtsPage() {
                 </p>
               )}
               <div className="grid grid-cols-2 gap-2.5">
-                <div>
+                <div className="min-w-0">
                   <label className="block text-xs font-semibold mb-1">วันครบกำหนดชำระ</label>
                   <input
                     type="date"
                     value={dueDate}
                     onChange={(e) => setDueDate(e.target.value)}
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                    className="block w-full max-w-full min-w-0 h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs appearance-none"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="block text-xs font-semibold mb-1">อัตราดอกเบี้ย % (ถ้ามี)</label>
                   <input
                     type="number"
@@ -857,7 +898,7 @@ export default function DebtsPage() {
                     value={interestRate}
                     onChange={(e) => setInterestRate(e.target.value)}
                     placeholder="เช่น 5.5"
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
+                    className="w-full min-w-0 h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
                   />
                 </div>
               </div>

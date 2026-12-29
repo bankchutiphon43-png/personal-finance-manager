@@ -1,5 +1,11 @@
 import { roundMoney } from "@/lib/format";
-import type { Category, Debt, Transaction } from "@/types/finance";
+import type { Category, Debt, TitlePreset, Transaction } from "@/types/finance";
+
+export interface DebtTitleCandidate {
+  title: string;
+  person_name: string;
+  isDebtCat: boolean;
+}
 
 export interface SyncedDebtTxEntry {
   id: string;
@@ -32,23 +38,54 @@ export function isDebtCategory(cat: Category | null | undefined): boolean {
   return n === "หนี้สิน" || n.includes("หนี้");
 }
 
-export function getDebtExpenseTitles(
+export function getDebtTitleCandidates(
   transactions: Transaction[],
+  titlePresets: TitlePreset[],
   categoryMap: Map<string, Category>
-): string[] {
+): {
+  debtTitles: DebtTitleCandidate[];
+  otherTitles: DebtTitleCandidate[];
+  allTitles: DebtTitleCandidate[];
+} {
   const seen = new Set<string>();
-  const list: string[] = [];
+  const debtTitles: DebtTitleCandidate[] = [];
+  const otherTitles: DebtTitleCandidate[] = [];
+
+  const add = (title: string | undefined, person_name: string | undefined, isDebtCat: boolean) => {
+    const clean = String(title ?? "").trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    const item: DebtTitleCandidate = {
+      title: clean,
+      person_name: String(person_name ?? "").trim(),
+      isDebtCat,
+    };
+    if (isDebtCat) debtTitles.push(item);
+    else otherTitles.push(item);
+  };
+
   for (const tx of transactions) {
     if (tx.type !== "expense") continue;
     const cat = tx.category_id ? categoryMap.get(tx.category_id) : null;
-    if (!isDebtCategory(cat)) continue;
-    const t = tx.title.trim();
-    if (t && !seen.has(t.toLowerCase())) {
-      seen.add(t.toLowerCase());
-      list.push(t);
-    }
+    if (isDebtCategory(cat)) add(tx.title, tx.person_name, true);
   }
-  return list;
+  for (const p of titlePresets) {
+    if (p.type !== "expense") continue;
+    const cat = p.category_id ? categoryMap.get(p.category_id) : null;
+    if (isDebtCategory(cat)) add(p.title, p.person_name, true);
+  }
+  for (const tx of transactions) {
+    if (tx.type !== "expense") continue;
+    add(tx.title, tx.person_name, false);
+  }
+  for (const p of titlePresets) {
+    if (p.type !== "expense") continue;
+    add(p.title, p.person_name, false);
+  }
+
+  return { debtTitles, otherTitles, allTitles: [...debtTitles, ...otherTitles] };
 }
 
 export function computeDebtExpenseSync(
