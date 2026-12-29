@@ -90,8 +90,16 @@
       { id: "reports", label: "รายงาน", short: "รายงาน", icon: "M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" },
       { id: "budgets", label: "งบประมาณ", short: "งบประมาณ", icon: "M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" },
       { id: "savings", label: "เงินออม", short: "เงินออม", icon: "M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" },
+      { id: "debts", label: "หนี้สิน", short: "หนี้สิน", icon: "M9 14l6-6m-5.5.5h.01m4.99 5h.01M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16l3.5-2 3.5 2 3.5-2 3.5 2z" },
       { id: "settings", label: "ตั้งค่า", short: "ตั้งค่า", icon: "M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" },
     ];
+    const DEBT_TYPES = {
+      credit_card: { label: "บัตรเครดิต", color: "#E11D48" },
+      installment: { label: "ผ่อนสินค้า / รถ / บ้าน", color: "#2563EB" },
+      loan: { label: "สินเชื่อ / เงินกู้", color: "#7C3AED" },
+      personal: { label: "ยืมบุคคล", color: "#D97706" },
+      other: { label: "หนี้สินอื่น ๆ", color: "#475569" },
+    };
 
     function uid(prefix = "id") {
       return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -176,6 +184,8 @@
         savings_goals: [],
         savings_transactions: [],
         title_presets: [],
+        debts: [],
+        debt_payments: [],
       };
     }
 
@@ -185,6 +195,8 @@
         if (raw) {
           const parsed = JSON.parse(raw);
           if (!Array.isArray(parsed.title_presets)) parsed.title_presets = [];
+          if (!Array.isArray(parsed.debts)) parsed.debts = [];
+          if (!Array.isArray(parsed.debt_payments)) parsed.debt_payments = [];
           return parsed;
         }
       } catch {}
@@ -230,6 +242,7 @@
       budgetMonth: getTodayISO().slice(0, 7),
       reportPeriod: "monthly",
       reportAnchor: getTodayISO(),
+      debtFilter: "all",
     };
 
     function applyTheme() {
@@ -322,6 +335,7 @@
       const set = new Set();
       (data.transactions || []).forEach((t) => { if (t.person_name && t.person_name.trim()) set.add(t.person_name.trim()); });
       (data.title_presets || []).forEach((p) => { if (p.person_name && p.person_name.trim()) set.add(p.person_name.trim()); });
+      (data.debts || []).forEach((d) => { if (d.creditor && d.creditor.trim()) set.add(d.creditor.trim()); });
       return Array.from(set);
     }
 
@@ -1635,6 +1649,338 @@
       });
     }
 
+    function renderDebts() {
+      const allDebts = data.debts || [];
+      const payments = data.debt_payments || [];
+      const totalDebt = roundMoney(allDebts.reduce((s, d) => s + Number(d.total_amount || 0), 0));
+      const totalPaid = roundMoney(allDebts.reduce((s, d) => s + Number(d.paid_amount || 0), 0));
+      const totalRemaining = roundMoney(allDebts.reduce((s, d) => s + Math.max(0, Number(d.total_amount || 0) - Number(d.paid_amount || 0)), 0));
+      const overallPct = totalDebt > 0 ? Math.min(100, (totalPaid / totalDebt) * 100) : 0;
+      const activeCount = allDebts.filter((d) => Number(d.paid_amount || 0) < Number(d.total_amount || 0)).length;
+      const paidOffCount = allDebts.length - activeCount;
+
+      const visibleDebts = allDebts.filter((d) => {
+        const isPaidOff = Number(d.paid_amount || 0) >= Number(d.total_amount || 0);
+        if (ui.debtFilter === "active") return !isPaidOff;
+        if (ui.debtFilter === "paid_off") return isPaidOff;
+        return true;
+      });
+
+      return `
+        <div class="space-y-5">
+          <!-- Hero Debt Summary Card -->
+          <div class="rounded-3xl bg-gradient-to-br from-rose-600 via-rose-600 to-amber-600 p-6 text-white shadow-lg">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <p class="text-xs text-rose-100">ยอดหนี้คงเหลือทั้งหมด (${activeCount} รายการกำลังผ่อน${paidOffCount > 0 ? ` • ปิดแล้ว ${paidOffCount}` : ""})</p>
+                <p class="text-3xl sm:text-4xl font-bold tabular-nums mt-1">${formatTHB(totalRemaining)}</p>
+              </div>
+              <button onclick="openDebtModal()" class="px-4 py-2.5 rounded-xl bg-white/20 hover:bg-white/30 text-xs font-semibold self-start sm:self-auto">+ เพิ่มรายการหนี้สิน</button>
+            </div>
+            <div class="mt-4">
+              <div class="flex items-center justify-between text-xs text-rose-100 mb-1.5">
+                <span>ความคืบหน้าการปลดหนี้รวม</span>
+                <span class="font-bold tabular-nums">${overallPct.toFixed(1)}%</span>
+              </div>
+              <div class="h-2.5 rounded-full bg-white/20 overflow-hidden">
+                <div class="h-full rounded-full bg-emerald-300 transition-all" style="width:${overallPct}%"></div>
+              </div>
+            </div>
+            <div class="grid grid-cols-3 gap-2.5 mt-4">
+              <div class="rounded-2xl bg-white/15 px-3 py-2.5">
+                <p class="text-[11px] text-rose-100">หนี้ตั้งต้นทั้งหมด</p>
+                <p class="text-sm sm:text-base font-bold tabular-nums mt-0.5">${formatTHB(totalDebt)}</p>
+              </div>
+              <div class="rounded-2xl bg-white/15 px-3 py-2.5">
+                <p class="text-[11px] text-rose-100">จ่ายไปแล้ว</p>
+                <p class="text-sm sm:text-base font-bold tabular-nums text-emerald-200 mt-0.5">${formatTHB(totalPaid)}</p>
+              </div>
+              <div class="rounded-2xl bg-white/15 px-3 py-2.5">
+                <p class="text-[11px] text-rose-100">คงเหลือ</p>
+                <p class="text-sm sm:text-base font-bold tabular-nums mt-0.5">${formatTHB(totalRemaining)}</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Filter Tabs -->
+          ${allDebts.length > 0 ? `
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="inline-flex gap-1 p-1 rounded-2xl bg-slate-200/70 dark:bg-slate-800">
+                ${[
+                  ["all", `ทั้งหมด (${allDebts.length})`],
+                  ["active", `กำลังผ่อน (${activeCount})`],
+                  ["paid_off", `ปิดหนี้แล้ว (${paidOffCount})`],
+                ].map(([k, l]) => `<button onclick="ui.debtFilter='${k}';render();" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold ${ui.debtFilter === k ? "bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-sm" : "text-slate-600 dark:text-slate-300"}">${l}</button>`).join("")}
+              </div>
+            </div>` : ""}
+
+          <!-- Debt Cards -->
+          ${visibleDebts.length === 0 ? `
+            <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-10 text-center">
+              <p class="text-sm font-bold mb-1">${allDebts.length === 0 ? "ยังไม่มีรายการหนี้สิน" : "ไม่มีรายการในหมวดนี้"}</p>
+              <p class="text-xs text-slate-500 mb-4">เพิ่มรายการหนี้สิน เช่น บัตรเครดิต ผ่อนรถ สินเชื่อ หรือยืมบุคคล เพื่อติดตามยอดจ่ายแล้วและยอดคงเหลือได้ชัดเจน</p>
+              ${allDebts.length === 0 ? `<button onclick="openDebtModal()" class="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold">+ เพิ่มหนี้สินรายการแรก</button>` : ""}
+            </div>` : `
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              ${visibleDebts.map((d) => {
+                const total = Number(d.total_amount || 0);
+                const paid = Number(d.paid_amount || 0);
+                const remaining = Math.max(0, roundMoney(total - paid));
+                const pct = total > 0 ? Math.min(100, (paid / total) * 100) : 0;
+                const isPaidOff = remaining <= 0.009;
+                const meta = DEBT_TYPES[d.type] || DEBT_TYPES.other;
+                const payCount = payments.filter((p) => p.debt_id === d.id).length;
+                return `
+                  <div class="rounded-3xl bg-white dark:bg-slate-900 border ${isPaidOff ? "border-emerald-300/80 dark:border-emerald-800" : "border-slate-200/80 dark:border-slate-800"} p-5 space-y-3.5">
+                    <div class="flex items-start justify-between gap-2">
+                      <div class="min-w-0">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                          <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold text-white" style="background:${meta.color}">${meta.label}</span>
+                          <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold ${isPaidOff ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300" : "bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300"}">${isPaidOff ? "ปิดหนี้แล้ว" : "กำลังผ่อน"}</span>
+                        </div>
+                        <h3 class="text-base font-bold mt-1.5 truncate">${esc(d.name)}</h3>
+                        <p class="text-xs text-slate-500 truncate">${[d.creditor ? `เจ้าหนี้: ${d.creditor}` : "", d.due_date ? `ครบกำหนด: ${formatThaiDate(d.due_date)}` : "", d.interest_rate ? `ดอกเบี้ย ${d.interest_rate}%` : ""].filter(Boolean).join(" • ") || `จ่ายแล้ว ${payCount} ครั้ง`}</p>
+                      </div>
+                      <div class="flex gap-1 shrink-0">
+                        <button onclick="openDebtModal('${d.id}')" class="px-2 py-1 rounded-lg text-xs text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-500/15 font-medium">แก้</button>
+                        <button onclick="deleteDebt('${d.id}')" class="px-2 py-1 rounded-lg text-xs text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/15 font-medium">ลบ</button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <div class="flex items-center justify-between text-xs mb-1">
+                        <span class="text-slate-500">ชำระคืนแล้ว</span>
+                        <span class="font-bold tabular-nums ${isPaidOff ? "text-emerald-600" : "text-blue-600 dark:text-blue-400"}">${pct.toFixed(1)}%</span>
+                      </div>
+                      <div class="h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                        <div class="h-full rounded-full transition-all" style="width:${pct}%;background:${isPaidOff ? "#059669" : meta.color}"></div>
+                      </div>
+                    </div>
+
+                    <div class="grid grid-cols-3 gap-2 rounded-2xl bg-slate-50 dark:bg-slate-800/70 p-3 text-center">
+                      <div>
+                        <p class="text-[11px] text-slate-500">หนี้ทั้งหมด</p>
+                        <p class="text-xs sm:text-sm font-bold tabular-nums mt-0.5">${formatTHB(total)}</p>
+                      </div>
+                      <div class="border-x border-slate-200/80 dark:border-slate-700/80">
+                        <p class="text-[11px] text-slate-500">จ่ายไปแล้ว</p>
+                        <p class="text-xs sm:text-sm font-bold tabular-nums text-emerald-600 dark:text-emerald-400 mt-0.5">${formatTHB(paid)}</p>
+                      </div>
+                      <div>
+                        <p class="text-[11px] text-slate-500">คงเหลือ</p>
+                        <p class="text-xs sm:text-sm font-bold tabular-nums ${isPaidOff ? "text-emerald-600" : "text-rose-600 dark:text-rose-400"} mt-0.5">${formatTHB(remaining)}</p>
+                      </div>
+                    </div>
+
+                    ${d.note ? `<p class="text-xs text-slate-500 bg-slate-50 dark:bg-slate-800/50 rounded-xl px-3 py-2">${esc(d.note)}</p>` : ""}
+
+                    <div class="flex gap-2">
+                      ${isPaidOff ? `<div class="flex-1 min-h-[42px] rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-semibold flex items-center justify-center">ชำระครบเรียบร้อยแล้ว</div>` : `<button onclick="openDebtPaymentModal('${d.id}')" class="flex-1 min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm">+ บันทึกจ่ายหนี้</button>`}
+                    </div>
+                  </div>`;
+              }).join("")}
+            </div>`}
+
+          <!-- Payment History -->
+          <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5">
+            <h2 class="text-sm font-bold mb-3">ประวัติการจ่ายหนี้ (${payments.length})</h2>
+            ${payments.length === 0 ? `<p class="text-xs text-slate-400 text-center py-6">ยังไม่มีประวัติการจ่ายหนี้</p>` : `
+              <div class="divide-y divide-slate-100 dark:divide-slate-800">
+                ${payments.slice(0, 30).map((p) => {
+                  const d = allDebts.find((x) => x.id === p.debt_id);
+                  const a = p.account_id ? getAccount(p.account_id) : null;
+                  return `<div class="py-3 flex items-center justify-between gap-2 text-xs">
+                    <div class="min-w-0">
+                      <p class="font-semibold text-sm truncate">${esc(d?.name || "รายการหนี้ที่ถูกลบ")}</p>
+                      <p class="text-slate-500 truncate">${formatThaiDate(p.payment_date)}${a ? ` • หักจาก ${esc(a.name)}` : ""}${p.note ? ` • ${esc(p.note)}` : ""}</p>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                      <span class="font-bold tabular-nums text-emerald-600 dark:text-emerald-400">จ่าย ${formatTHB(p.amount)}</span>
+                      <button onclick="deleteDebtPayment('${p.id}')" class="px-2 py-1 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/15 font-semibold">ลบ</button>
+                    </div>
+                  </div>`;
+                }).join("")}
+              </div>`}
+          </div>
+        </div>`;
+    }
+
+    function openDebtModal(id = null) {
+      const d = id ? (data.debts || []).find((x) => x.id === id) : null;
+      const people = getUniquePeople();
+      openModal(d ? "แก้ไขรายการหนี้สิน" : "เพิ่มรายการหนี้สินใหม่", `
+        <form onsubmit="saveDebt(event, '${id || ""}')" class="space-y-3.5">
+          <div>
+            <label class="block text-xs font-semibold mb-1">ประเภทหนี้สิน</label>
+            <select id="md-type" class="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm">
+              ${Object.entries(DEBT_TYPES).map(([k, m]) => `<option value="${k}" ${(d?.type || "credit_card") === k ? "selected" : ""}>${m.label}</option>`).join("")}
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">ชื่อรายการหนี้สิน *</label>
+            <input id="md-name" required maxlength="120" value="${d ? esc(d.name) : ""}" placeholder="เช่น บัตรเครดิตกสิกร, ผ่อนรถยนต์, ยืมคุณแม่" class="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">เจ้าหนี้ / ผู้ให้กู้ (ไม่บังคับ)</label>
+            <div class="flex gap-1.5">
+              <input id="md-creditor" list="md-creditor-list" maxlength="100" value="${d ? esc(d.creditor || "") : ""}" placeholder="เช่น ธนาคารกสิกรไทย, คุณแม่" class="flex-1 min-w-0 min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm" />
+              <datalist id="md-creditor-list">${people.map((p) => `<option value="${esc(p)}"></option>`).join("")}</datalist>
+              ${people.length > 0 ? `<select aria-label="เลือกจากรายชื่อที่มีอยู่แล้ว" onchange="if(this.value){document.getElementById('md-creditor').value=this.value;this.value='';}" class="max-w-[130px] min-h-[44px] px-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-semibold shrink-0"><option value="">เลือกเดิม (${people.length})</option>${people.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("")}</select>` : ""}
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-xs font-semibold mb-1">ยอดหนี้ทั้งหมด (บาท) *</label>
+              <input id="md-total" type="number" step="0.01" min="0.01" required value="${d ? d.total_amount : ""}" placeholder="0.00" class="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-bold tabular-nums" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold mb-1">จ่ายไปแล้วก่อนหน้า (บาท)</label>
+              <input id="md-paid" type="number" step="0.01" min="0" value="${d ? d.paid_amount : 0}" placeholder="0.00" class="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-bold tabular-nums" />
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-xs font-semibold mb-1">วันครบกำหนดชำระ</label>
+              <input id="md-due" type="date" value="${d?.due_date || ""}" class="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold mb-1">อัตราดอกเบี้ย % (ถ้ามี)</label>
+              <input id="md-rate" type="number" step="0.01" min="0" max="100" value="${d?.interest_rate ?? ""}" placeholder="เช่น 5.5" class="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums" />
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">หมายเหตุ (ไม่บังคับ)</label>
+            <input id="md-note" maxlength="300" value="${d ? esc(d.note || "") : ""}" placeholder="เช่น ผ่อน 24 งวด เดือนละ 3,500 บาท" class="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm" />
+          </div>
+          <button type="submit" class="w-full min-h-[46px] rounded-2xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold">${d ? "บันทึกการแก้ไข" : "บันทึกรายการหนี้สิน"}</button>
+        </form>`);
+    }
+
+    function saveDebt(e, id) {
+      e.preventDefault();
+      const type = document.getElementById("md-type").value;
+      const name = document.getElementById("md-name").value.trim();
+      const creditor = document.getElementById("md-creditor").value.trim();
+      const total_amount = roundMoney(document.getElementById("md-total").value);
+      const paid_amount = Math.max(0, roundMoney(document.getElementById("md-paid").value || 0));
+      const due_date = document.getElementById("md-due").value || null;
+      const rawRate = document.getElementById("md-rate").value;
+      const interest_rate = rawRate !== "" && Number.isFinite(Number(rawRate)) ? Number(rawRate) : null;
+      const note = document.getElementById("md-note").value.trim();
+      if (!name || !Number.isFinite(total_amount) || total_amount <= 0) return notify("กรุณากรอกชื่อหนี้และยอดหนี้ให้ถูกต้อง", "error");
+      if (!Array.isArray(data.debts)) data.debts = [];
+      if (id) {
+        const d = data.debts.find((x) => x.id === id);
+        if (d) { Object.assign(d, { type, name, creditor, total_amount, paid_amount, due_date, interest_rate, note }); }
+        notify("แก้ไขรายการหนี้สินเรียบร้อยแล้ว");
+      } else {
+        data.debts.unshift({ id: uid("debt"), type, name, creditor, total_amount, paid_amount, due_date, interest_rate, note, created_at: new Date().toISOString() });
+        notify("เพิ่มรายการหนี้สินเรียบร้อยแล้ว");
+      }
+      saveUserData(); closeModal(); render();
+    }
+
+    function deleteDebt(id) {
+      const d = (data.debts || []).find((x) => x.id === id);
+      if (!d) return;
+      const rem = Math.max(0, roundMoney(d.total_amount - d.paid_amount));
+      openDeleteConfirm({
+        title: `ยืนยันการลบหนี้สิน “${d.name}”?`,
+        description: `หนี้ทั้งหมด ${formatTHB(d.total_amount)} (คงเหลือ ${formatTHB(rem)}) ต้องการลบรายการนี้ใช่หรือไม่?`,
+        warning: "ประวัติการจ่ายหนี้ที่ผูกกับรายการนี้จะถูกลบไปด้วย และไม่สามารถกู้คืนได้",
+        confirmLabel: "ลบหนี้สิน",
+        onConfirm: () => {
+          data.debts = (data.debts || []).filter((x) => x.id !== id);
+          data.debt_payments = (data.debt_payments || []).filter((p) => p.debt_id !== id);
+          saveUserData(); notify("ลบรายการหนี้สินแล้ว"); render();
+        },
+      });
+    }
+
+    function openDebtPaymentModal(debtId) {
+      const d = (data.debts || []).find((x) => x.id === debtId);
+      if (!d) return;
+      const remaining = Math.max(0, roundMoney(d.total_amount - d.paid_amount));
+      openModal(`บันทึกจ่ายหนี้ • ${d.name}`, `
+        <form onsubmit="saveDebtPayment(event, '${debtId}')" class="space-y-3.5">
+          <div class="rounded-2xl bg-slate-50 dark:bg-slate-800 p-3 flex items-center justify-between text-xs">
+            <span class="text-slate-500">ยอดหนี้คงเหลือ</span>
+            <span class="font-bold text-rose-600 dark:text-rose-400 tabular-nums">${formatTHB(remaining)}</span>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">จำนวนเงินที่จ่าย (บาท) *</label>
+            <input id="dp-amt" type="number" inputmode="decimal" min="0.01" step="0.01" required placeholder="0.00" class="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-lg font-bold tabular-nums" />
+            <div class="flex flex-wrap gap-1.5 mt-2">
+              ${[500, 1000, 3000, 5000].map((v) => `<button type="button" onclick="document.getElementById('dp-amt').value=${v}" class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-semibold tabular-nums">${v.toLocaleString()}</button>`).join("")}
+              ${remaining > 0 ? `<button type="button" onclick="document.getElementById('dp-amt').value=${remaining}" class="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-semibold">ปิดยอด (${formatTHB(remaining)})</button>` : ""}
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">วันที่จ่าย *</label>
+            <input id="dp-date" type="date" required value="${getTodayISO()}" class="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm" />
+          </div>
+          ${data.accounts.length > 0 ? `
+            <div>
+              <label class="block text-xs font-semibold mb-1">หักเงินจากบัญชี (ไม่บังคับ)</label>
+              <select id="dp-acc" class="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm">
+                <option value="">ไม่หักยอดจากบัญชี</option>
+                ${data.accounts.map((a) => `<option value="${a.id}">${esc(a.name)} (${formatTHB(a.balance)})</option>`).join("")}
+              </select>
+            </div>` : ""}
+          <div>
+            <label class="block text-xs font-semibold mb-1">หมายเหตุ (ไม่บังคับ)</label>
+            <input id="dp-note" maxlength="300" placeholder="เช่น งวดที่ 3, โอนผ่านแอปธนาคาร" class="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm" />
+          </div>
+          <button type="submit" class="w-full min-h-[46px] rounded-2xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold">ยืนยันการจ่ายหนี้</button>
+        </form>`);
+    }
+
+    function saveDebtPayment(e, debtId) {
+      e.preventDefault();
+      const amount = roundMoney(document.getElementById("dp-amt").value);
+      const payment_date = document.getElementById("dp-date").value;
+      const account_id = document.getElementById("dp-acc")?.value || null;
+      const note = document.getElementById("dp-note").value.trim();
+      const d = (data.debts || []).find((x) => x.id === debtId);
+      if (!d || !Number.isFinite(amount) || amount <= 0) return notify("กรุณาระบุจำนวนเงินมากกว่า 0", "error");
+      d.paid_amount = roundMoney(Number(d.paid_amount || 0) + amount);
+      if (account_id) {
+        const acc = getAccount(account_id);
+        if (acc) acc.balance = roundMoney(acc.balance - amount);
+      }
+      if (!Array.isArray(data.debt_payments)) data.debt_payments = [];
+      data.debt_payments.unshift({ id: uid("dpay"), debt_id: debtId, account_id, amount, payment_date, note, created_at: new Date().toISOString() });
+      saveUserData(); closeModal();
+      const rem = Math.max(0, roundMoney(d.total_amount - d.paid_amount));
+      notify(rem <= 0.009 ? `ยินดีด้วย! ปิดหนี้ “${d.name}” เรียบร้อยแล้ว` : `บันทึกจ่ายหนี้ ${formatTHB(amount)} แล้ว (คงเหลือ ${formatTHB(rem)})`);
+      render();
+    }
+
+    function deleteDebtPayment(id) {
+      const p = (data.debt_payments || []).find((x) => x.id === id);
+      if (!p) return;
+      const d = (data.debts || []).find((x) => x.id === p.debt_id);
+      openDeleteConfirm({
+        title: "ยืนยันการลบประวัติการจ่ายหนี้?",
+        description: `ต้องการลบรายการจ่ายหนี้${d ? ` “${d.name}”` : ""} จำนวน ${formatTHB(p.amount)} (${formatThaiDate(p.payment_date)}) ใช่หรือไม่?`,
+        warning: "ยอดหนี้คงเหลือและยอดเงินในบัญชีที่หักไปจะถูกคำนวณคืนอัตโนมัติ",
+        confirmLabel: "ลบประวัติการจ่าย",
+        onConfirm: () => {
+          const idx = data.debt_payments.findIndex((x) => x.id === id);
+          if (idx === -1) return;
+          const item = data.debt_payments[idx];
+          const debt = (data.debts || []).find((x) => x.id === item.debt_id);
+          if (debt) debt.paid_amount = Math.max(0, roundMoney(Number(debt.paid_amount || 0) - item.amount));
+          if (item.account_id) {
+            const acc = getAccount(item.account_id);
+            if (acc) acc.balance = roundMoney(acc.balance + item.amount);
+          }
+          data.debt_payments.splice(idx, 1);
+          saveUserData(); notify("ลบประวัติการจ่ายหนี้และปรับยอดคืนแล้ว"); render();
+        },
+      });
+    }
+
     function renderSettings() {
       return `
         <div class="max-w-2xl space-y-5">
@@ -1712,6 +2058,8 @@
             savings_goals: Array.isArray(parsed.savings_goals) ? parsed.savings_goals : [],
             savings_transactions: Array.isArray(parsed.savings_transactions) ? parsed.savings_transactions : [],
             title_presets: Array.isArray(parsed.title_presets) ? parsed.title_presets : [],
+            debts: Array.isArray(parsed.debts) ? parsed.debts : [],
+            debt_payments: Array.isArray(parsed.debt_payments) ? parsed.debt_payments : [],
           };
           saveUserData(); notify("นำเข้าข้อมูลสำรองเรียบร้อยแล้ว"); render();
         } catch (err) {
@@ -1774,7 +2122,7 @@
       const pageHtml = {
         dashboard: renderDashboard, transactions: renderTransactions, add: renderAddPage,
         accounts: renderAccounts, categories: renderCategories, reports: renderReports,
-        budgets: renderBudgets, savings: renderSavings, settings: renderSettings,
+        budgets: renderBudgets, savings: renderSavings, debts: renderDebts, settings: renderSettings,
       }[ui.page]();
 
       root.innerHTML = `
@@ -1827,7 +2175,7 @@
           ${ui.mobileMenuOpen ? `
             <div onclick="ui.mobileMenuOpen=false;render();" class="no-print lg:hidden fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-end">
               <div onclick="event.stopPropagation()" class="w-full bg-white dark:bg-slate-900 rounded-t-3xl p-5 safe-pb border-t border-slate-200 dark:border-slate-800 shadow-2xl">
-                <div class="flex items-center justify-between mb-4"><span class="text-sm font-bold">เมนูทั้งหมด (9 เมนู)</span><button onclick="ui.mobileMenuOpen=false;render();" class="px-3 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold">ปิด</button></div>
+                <div class="flex items-center justify-between mb-4"><span class="text-sm font-bold">เมนูทั้งหมด (${NAV_ITEMS.length} เมนู)</span><button onclick="ui.mobileMenuOpen=false;render();" class="px-3 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold">ปิด</button></div>
                 <div class="grid grid-cols-3 gap-2.5 mb-4">
                   ${NAV_ITEMS.map((item) => `<button onclick="nav('${item.id}')" class="flex flex-col items-center gap-1.5 p-3 rounded-2xl border ${ui.page === item.id ? "border-blue-600 bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300" : "border-slate-200 dark:border-slate-700"} text-xs font-semibold">${svgIcon(item.icon, "w-5 h-5")}<span>${item.short}</span></button>`).join("")}
                 </div>
