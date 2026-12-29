@@ -121,7 +121,7 @@ export function TransactionForm({
     [titlePresets, type]
   );
 
-  const recentPeople = useMemo(() => {
+  const allPeople = useMemo(() => {
     const seen = new Set<string>();
     const list: string[] = [];
     for (const tx of transactions) {
@@ -129,11 +129,19 @@ export function TransactionForm({
       if (p && !seen.has(p)) {
         seen.add(p);
         list.push(p);
-        if (list.length >= 8) break;
+      }
+    }
+    for (const pre of titlePresets) {
+      const p = pre.person_name?.trim();
+      if (p && !seen.has(p)) {
+        seen.add(p);
+        list.push(p);
       }
     }
     return list;
-  }, [transactions]);
+  }, [transactions, titlePresets]);
+
+  const recentPeople = useMemo(() => allPeople.slice(0, 8), [allPeople]);
 
   const filteredCategories = useMemo(
     () => categories.filter((c) => c.type === (type === "income" ? "income" : "expense")),
@@ -568,33 +576,52 @@ export function TransactionForm({
           </div>
         </div>
 
-        {/* Person Involved (Optional with quick-tap recent people) */}
+        {/* Person Involved (Optional with existing people picker & quick-tap chips) */}
         <div>
           <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
             ผู้ที่เกี่ยวข้อง / บุคคลในรายการ (ไม่บังคับ)
           </label>
-          <div className="relative">
-            <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              list="recent-people-suggestions"
-              placeholder={
-                type === "income"
-                  ? "เช่น บริษัท ABC, ลูกค้าคุณเมย์, คุณพ่อ"
-                  : type === "transfer"
-                  ? "เช่น แม่, แฟน, บัญชีตัวเอง"
-                  : "เช่น แม่, แฟน, เพื่อนสมชาย, ร้านเจ๊แดง"
-              }
-              value={personName}
-              onChange={(e) => setPersonName(e.target.value)}
-              maxLength={100}
-              className="w-full min-h-[44px] pl-10 pr-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-            <datalist id="recent-people-suggestions">
-              {recentPeople.map((p) => (
-                <option key={p} value={p} />
-              ))}
-            </datalist>
+          <div className="flex gap-2">
+            <div className="relative flex-1 min-w-0">
+              <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                list="recent-people-suggestions"
+                placeholder={
+                  type === "income"
+                    ? "พิมพ์เอง หรือเลือกจากที่มีอยู่แล้ว เช่น บริษัท ABC"
+                    : type === "transfer"
+                    ? "พิมพ์เอง หรือเลือกจากที่มีอยู่แล้ว เช่น แม่, แฟน"
+                    : "พิมพ์เอง หรือเลือกจากที่มีอยู่แล้ว เช่น แม่, เพื่อนสมชาย"
+                }
+                value={personName}
+                onChange={(e) => setPersonName(e.target.value)}
+                maxLength={100}
+                className="w-full min-h-[44px] pl-10 pr-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              <datalist id="recent-people-suggestions">
+                {allPeople.map((p) => (
+                  <option key={p} value={p} />
+                ))}
+              </datalist>
+            </div>
+            {allPeople.length > 0 && (
+              <select
+                aria-label="เลือกผู้ที่เกี่ยวข้องที่มีอยู่แล้ว"
+                value=""
+                onChange={(e) => {
+                  if (e.target.value) setPersonName(e.target.value);
+                }}
+                className="max-w-[144px] min-h-[44px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-semibold shrink-0"
+              >
+                <option value="">เลือกเดิม ({allPeople.length})</option>
+                {allPeople.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
           {recentPeople.length > 0 && (
             <div className="flex flex-wrap gap-1.5 mt-2">
@@ -892,6 +919,7 @@ export function TransactionForm({
               />
               <input
                 type="text"
+                list="modal-people-suggestions"
                 maxLength={100}
                 value={newPresetPerson}
                 onChange={(e) => setNewPresetPerson(e.target.value)}
@@ -899,6 +927,48 @@ export function TransactionForm({
                 className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
               />
             </div>
+            <datalist id="modal-people-suggestions">
+              {allPeople.map((p) => (
+                <option key={p} value={p} />
+              ))}
+            </datalist>
+            {allPeople.length > 0 && (
+              <div className="space-y-1.5">
+                <select
+                  aria-label="ดึงผู้ที่เกี่ยวข้องที่มีอยู่แล้ว"
+                  value=""
+                  onChange={(e) => {
+                    if (e.target.value) setNewPresetPerson(e.target.value);
+                  }}
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-medium"
+                >
+                  <option value="">
+                    เลือกผู้ที่เกี่ยวข้องที่มีอยู่แล้ว ({allPeople.length} รายชื่อ)
+                  </option>
+                  {allPeople.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+                <div className="flex flex-wrap gap-1.5">
+                  {recentPeople.map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => setNewPresetPerson(p)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${
+                        newPresetPerson === p
+                          ? "bg-emerald-600 text-white"
+                          : "bg-slate-100 hover:bg-emerald-100 dark:bg-slate-800 dark:hover:bg-emerald-500/20 text-slate-700 dark:text-slate-200"
+                      }`}
+                    >
+                      {p}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             {type !== "transfer" && (
               <select
                 value={newPresetCategoryId}
