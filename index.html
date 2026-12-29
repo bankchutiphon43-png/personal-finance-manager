@@ -175,13 +175,18 @@
         budgets: [],
         savings_goals: [],
         savings_transactions: [],
+        title_presets: [],
       };
     }
 
     function loadUserData(userId) {
       try {
         const raw = localStorage.getItem(userDataKey(userId));
-        if (raw) return JSON.parse(raw);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (!Array.isArray(parsed.title_presets)) parsed.title_presets = [];
+          return parsed;
+        }
       } catch {}
       const fresh = createEmptyUserData();
       localStorage.setItem(userDataKey(userId), JSON.stringify(fresh));
@@ -835,6 +840,7 @@
       const editing = ui.editingTxId ? data.transactions.find((t) => t.id === ui.editingTxId) : null;
       const cats = data.categories.filter((c) => c.type === (ui.addType === "income" ? "income" : "expense"));
       const recentPeople = getUniquePeople().slice(0, 8);
+      const presets = (data.title_presets || []).filter((p) => p.type === ui.addType);
       if (data.accounts.length === 0) {
         return `<div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-8 text-center">
           <h3 class="text-base font-bold mb-2">ยังไม่มีบัญชีสำหรับบันทึกรายการ</h3>
@@ -862,8 +868,18 @@
             ${ui.addType === "transfer" ? `<div class="rounded-2xl bg-blue-50 dark:bg-blue-500/10 px-4 py-2.5 text-xs text-blue-700 dark:text-blue-300">การโอนเงินระหว่างบัญชีจะปรับยอดทั้งสองบัญชีอัตโนมัติ และ<strong>ไม่ถูกนับรวม</strong>เป็นรายรับหรือรายจ่าย</div>` : ""}
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label class="block text-xs font-semibold mb-1.5">ชื่อรายการ *</label>
-                <input id="f-title" required maxlength="140" value="${editing ? esc(editing.title) : ""}" placeholder="เช่น ข้าวกลางวัน, เงินเดือน" class="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm" />
+                <div class="flex items-center justify-between mb-1.5 gap-2">
+                  <label class="block text-xs font-semibold">ชื่อรายการ *</label>
+                  <button type="button" onclick="openManagePresetsModal()" class="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline">จัดการรายการล่วงหน้า (${presets.length})</button>
+                </div>
+                <div class="flex gap-1.5">
+                  <input id="f-title" list="title-preset-list" required maxlength="140" value="${editing ? esc(editing.title) : ""}" placeholder="เช่น ข้าวกลางวัน, เงินเดือน" class="flex-1 min-w-0 min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm" />
+                  <datalist id="title-preset-list">${presets.map((p) => `<option value="${esc(p.title)}"></option>`).join("")}</datalist>
+                  <button type="button" onclick="quickSaveCurrentTitlePreset()" title="บันทึกชื่อรายการนี้ไว้ใช้ครั้งหน้า" class="px-3 min-h-[44px] rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-500/15 dark:hover:bg-blue-500/25 text-blue-700 dark:text-blue-300 text-xs font-semibold shrink-0">+ บันทึก</button>
+                </div>
+                <div class="flex flex-wrap gap-1.5 mt-2">
+                  ${presets.length > 0 ? presets.map((p) => `<button type="button" onclick="applyTitlePreset('${p.id}')" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-50 hover:bg-blue-100 dark:bg-blue-500/15 dark:hover:bg-blue-500/25 text-blue-700 dark:text-blue-300 text-xs font-medium transition-colors">${esc(p.title)}${p.default_amount ? `<span class="opacity-75 tabular-nums">(${formatTHB(p.default_amount)})</span>` : ""}</button>`).join("") : `<button type="button" onclick="openManagePresetsModal()" class="px-2.5 py-1 rounded-full border border-dashed border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-400 text-xs hover:border-blue-500 hover:text-blue-600">+ เพิ่มชื่อรายการที่ใช้บ่อยไว้ล่วงหน้า</button>`}
+                </div>
               </div>
               <div>
                 <label class="block text-xs font-semibold mb-1.5">วันที่ทำรายการ *</label>
@@ -909,6 +925,156 @@
             </button>
           </div>
         </form>`;
+    }
+
+    function applyTitlePreset(presetId) {
+      const p = (data.title_presets || []).find((x) => x.id === presetId);
+      if (!p) return;
+      const titleEl = document.getElementById("f-title");
+      if (titleEl) titleEl.value = p.title;
+      if (p.default_amount) {
+        const amtEl = document.getElementById("f-amount");
+        if (amtEl) amtEl.value = String(p.default_amount);
+      }
+      if (p.category_id && ui.addType !== "transfer") {
+        const catEl = document.getElementById("f-cat");
+        if (catEl && Array.from(catEl.options).some((o) => o.value === p.category_id)) catEl.value = p.category_id;
+      }
+      if (p.person_name) {
+        const personEl = document.getElementById("f-person");
+        if (personEl) personEl.value = p.person_name;
+      }
+      notify(`เลือก “${p.title}” แล้ว`, "info");
+    }
+
+    function captureAddFormDraft() {
+      return {
+        amt: document.getElementById("f-amount")?.value ?? "",
+        title: document.getElementById("f-title")?.value ?? "",
+        date: document.getElementById("f-date")?.value ?? "",
+        person: document.getElementById("f-person")?.value ?? "",
+        acc: document.getElementById("f-acc")?.value ?? "",
+        toAcc: document.getElementById("f-to-acc")?.value ?? "",
+        cat: document.getElementById("f-cat")?.value ?? "",
+        note: document.getElementById("f-note")?.value ?? "",
+      };
+    }
+
+    function restoreAddFormDraft(draft) {
+      if (!draft) return;
+      const setVal = (id, val) => {
+        const el = document.getElementById(id);
+        if (!el || val === "") return;
+        if (el.tagName === "SELECT" && !Array.from(el.options).some((o) => o.value === val)) return;
+        el.value = val;
+      };
+      setVal("f-amount", draft.amt);
+      setVal("f-title", draft.title);
+      setVal("f-date", draft.date);
+      setVal("f-person", draft.person);
+      setVal("f-acc", draft.acc);
+      setVal("f-to-acc", draft.toAcc);
+      setVal("f-cat", draft.cat);
+      setVal("f-note", draft.note);
+    }
+
+    function quickSaveCurrentTitlePreset() {
+      const title = (document.getElementById("f-title")?.value || "").trim();
+      if (!title) return notify("กรุณาพิมพ์ชื่อรายการก่อนกดบันทึก", "error");
+      const rawAmt = Number(document.getElementById("f-amount")?.value || 0);
+      const default_amount = Number.isFinite(rawAmt) && rawAmt > 0 ? roundMoney(rawAmt) : null;
+      const category_id = ui.addType !== "transfer" ? (document.getElementById("f-cat")?.value || null) : null;
+      const person_name = (document.getElementById("f-person")?.value || "").trim();
+      if (!Array.isArray(data.title_presets)) data.title_presets = [];
+      const existing = data.title_presets.find((p) => p.type === ui.addType && p.title.toLowerCase() === title.toLowerCase());
+      if (existing) {
+        existing.default_amount = default_amount;
+        existing.category_id = category_id;
+        existing.person_name = person_name;
+        notify(`อัปเดตรายการล่วงหน้า “${title}” แล้ว`);
+      } else {
+        data.title_presets.unshift({ id: uid("pre"), type: ui.addType, title, default_amount, category_id, person_name });
+        notify(`บันทึก “${title}” ไว้ใช้ล่วงหน้าแล้ว`);
+      }
+      saveUserData();
+      const draft = captureAddFormDraft();
+      render();
+      restoreAddFormDraft(draft);
+    }
+
+    function openManagePresetsModal() {
+      const typeLabel = ui.addType === "income" ? "รายรับ" : ui.addType === "transfer" ? "โอนเงิน" : "รายจ่าย";
+      const cats = data.categories.filter((c) => c.type === (ui.addType === "income" ? "income" : "expense"));
+      const presets = (data.title_presets || []).filter((p) => p.type === ui.addType);
+      openModal(`จัดการชื่อรายการล่วงหน้า (${typeLabel})`, `
+        <div class="space-y-4">
+          <form onsubmit="addPresetFromModal(event)" class="space-y-2.5 pb-4 border-b border-slate-100 dark:border-slate-800">
+            <input id="mp-title" required maxlength="140" placeholder="ชื่อรายการที่ใช้บ่อย เช่น กาแฟ, ค่าทางด่วน, เงินเดือน" class="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm" />
+            <div class="grid grid-cols-2 gap-2">
+              <input id="mp-amt" type="number" step="0.01" min="0" placeholder="จำนวนเงินประจำ (ไม่บังคับ)" class="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums" />
+              <input id="mp-person" maxlength="100" placeholder="ผู้ที่เกี่ยวข้อง (ไม่บังคับ)" class="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs" />
+            </div>
+            ${ui.addType !== "transfer" ? `<select id="mp-cat" class="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"><option value="">ไม่ระบุหมวดหมู่ล่วงหน้า</option>${cats.map((c) => `<option value="${c.id}">หมวด: ${esc(c.name)}</option>`).join("")}</select>` : ""}
+            <button type="submit" class="w-full min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">+ เพิ่มรายการล่วงหน้า</button>
+          </form>
+          <div class="space-y-2 max-h-64 overflow-y-auto">
+            ${presets.length === 0 ? `<p class="text-xs text-slate-400 text-center py-4">ยังไม่มีชื่อรายการที่บันทึกไว้สำหรับ${typeLabel}</p>` : presets.map((p) => {
+              const c = p.category_id ? getCategory(p.category_id) : null;
+              return `<div class="flex items-center justify-between gap-2 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/70">
+                <div class="min-w-0">
+                  <p class="text-sm font-semibold truncate">${esc(p.title)}</p>
+                  <p class="text-[11px] text-slate-500 truncate">${[p.default_amount ? formatTHB(p.default_amount) : "", c ? c.name : "", p.person_name || ""].filter(Boolean).join(" • ") || "ชื่อรายการอย่างเดียว"}</p>
+                </div>
+                <div class="flex items-center gap-1 shrink-0">
+                  <button type="button" onclick="closeModal();applyTitlePreset('${p.id}');" class="px-2.5 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold">ใช้</button>
+                  <button type="button" onclick="deleteTitlePreset('${p.id}')" class="px-2 py-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/15 text-xs font-semibold">ลบ</button>
+                </div>
+              </div>`;
+            }).join("")}
+          </div>
+        </div>
+      `);
+    }
+
+    function addPresetFromModal(e) {
+      e.preventDefault();
+      const title = document.getElementById("mp-title").value.trim();
+      if (!title) return;
+      const rawAmt = Number(document.getElementById("mp-amt")?.value || 0);
+      const default_amount = Number.isFinite(rawAmt) && rawAmt > 0 ? roundMoney(rawAmt) : null;
+      const person_name = (document.getElementById("mp-person")?.value || "").trim();
+      const category_id = ui.addType !== "transfer" ? (document.getElementById("mp-cat")?.value || null) : null;
+      if (!Array.isArray(data.title_presets)) data.title_presets = [];
+      if (data.title_presets.some((p) => p.type === ui.addType && p.title.toLowerCase() === title.toLowerCase())) {
+        return notify("มีชื่อรายการนี้อยู่ในรายการล่วงหน้าแล้ว", "error");
+      }
+      data.title_presets.unshift({ id: uid("pre"), type: ui.addType, title, default_amount, category_id, person_name });
+      saveUserData();
+      notify(`เพิ่ม “${title}” ไว้ใช้ล่วงหน้าแล้ว`);
+      const draft = captureAddFormDraft();
+      render();
+      restoreAddFormDraft(draft);
+      openManagePresetsModal();
+    }
+
+    function deleteTitlePreset(id) {
+      const p = (data.title_presets || []).find((x) => x.id === id);
+      if (!p) return;
+      openDeleteConfirm({
+        title: "ยืนยันการลบรายการล่วงหน้า?",
+        description: `ต้องการลบชื่อรายการล่วงหน้า “${p.title}” ใช่หรือไม่?`,
+        warning: "รายการธุรกรรมเดิมที่คุณบันทึกไปแล้วจะยังคงอยู่ตามปกติ",
+        confirmLabel: "ลบรายการล่วงหน้า",
+        onConfirm: () => {
+          data.title_presets = (data.title_presets || []).filter((x) => x.id !== id);
+          saveUserData();
+          notify("ลบชื่อรายการล่วงหน้าแล้ว");
+          const draft = captureAddFormDraft();
+          render();
+          restoreAddFormDraft(draft);
+          openManagePresetsModal();
+        },
+      });
     }
 
     function submitTxForm(e) {
@@ -1526,6 +1692,7 @@
             budgets: Array.isArray(parsed.budgets) ? parsed.budgets : [],
             savings_goals: Array.isArray(parsed.savings_goals) ? parsed.savings_goals : [],
             savings_transactions: Array.isArray(parsed.savings_transactions) ? parsed.savings_transactions : [],
+            title_presets: Array.isArray(parsed.title_presets) ? parsed.title_presets : [],
           };
           saveUserData(); notify("นำเข้าข้อมูลสำรองเรียบร้อยแล้ว"); render();
         } catch (err) {
