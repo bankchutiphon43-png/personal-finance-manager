@@ -129,6 +129,22 @@ create table if not exists public.savings_transactions (
 create index if not exists idx_savings_tx_user_goal
   on public.savings_transactions(user_id, goal_id, transaction_date desc);
 
+-- 8. TITLE PRESETS TABLE (Pre-saved favorite transaction titles per user & type)
+create table if not exists public.title_presets (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.users(id) on delete cascade,
+  type text not null check (type in ('income', 'expense', 'transfer')),
+  title text not null check (char_length(trim(title)) between 1 and 140),
+  default_amount numeric(14, 2) check (default_amount is null or default_amount > 0),
+  category_id uuid references public.categories(id) on delete set null,
+  person_name text not null default '' check (char_length(person_name) <= 100),
+  created_at timestamptz not null default now(),
+  unique (user_id, type, title)
+);
+
+create index if not exists idx_title_presets_user_type
+  on public.title_presets(user_id, type, created_at desc);
+
 -- ============================================================================
 -- TRIGGERS: UPDATED_AT, NEW USER SEEDING, AUTOMATIC BALANCE CALCULATION
 -- ============================================================================
@@ -314,6 +330,7 @@ alter table public.transactions enable row level security;
 alter table public.budgets enable row level security;
 alter table public.savings_goals enable row level security;
 alter table public.savings_transactions enable row level security;
+alter table public.title_presets enable row level security;
 
 -- USERS
 create policy "users_select_own" on public.users
@@ -399,6 +416,22 @@ create policy "savings_transactions_insert_own" on public.savings_transactions
     and (account_id is null or exists (select 1 from public.accounts a where a.id = account_id and a.user_id = auth.uid()))
   );
 create policy "savings_transactions_delete_own" on public.savings_transactions
+  for delete using (auth.uid() = user_id);
+
+-- TITLE PRESETS
+create policy "title_presets_select_own" on public.title_presets
+  for select using (auth.uid() = user_id);
+create policy "title_presets_insert_own" on public.title_presets
+  for insert with check (
+    auth.uid() = user_id
+    and (category_id is null or exists (select 1 from public.categories c where c.id = category_id and c.user_id = auth.uid()))
+  );
+create policy "title_presets_update_own" on public.title_presets
+  for update using (auth.uid() = user_id) with check (
+    auth.uid() = user_id
+    and (category_id is null or exists (select 1 from public.categories c where c.id = category_id and c.user_id = auth.uid()))
+  );
+create policy "title_presets_delete_own" on public.title_presets
   for delete using (auth.uid() = user_id);
 
 -- ============================================================================

@@ -104,6 +104,17 @@ export interface SavingsTransaction {
   account_name?: string;
 }
 
+export interface TitlePreset {
+  id: string;
+  user_id: string;
+  type: TransactionType;
+  title: string;
+  default_amount: number | null;
+  category_id: string | null;
+  person_name: string;
+  created_at: string;
+}
+
 export interface BackupPayload {
   version: string;
   exported_at: string;
@@ -113,4 +124,5 @@ export interface BackupPayload {
   budgets: Budget[];
   savings_goals: SavingsGoal[];
   savings_transactions: SavingsTransaction[];
+  title_presets?: TitlePreset[];
 }

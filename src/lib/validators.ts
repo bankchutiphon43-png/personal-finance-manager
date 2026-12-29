@@ -134,3 +134,25 @@ export const profileUpdateSchema = z.object({
   full_name: z.string().trim().min(1, "กรุณากรอกชื่อ").max(80).optional(),
   theme: z.enum(["light", "dark", "system"]).optional(),
 });
+
+export const titlePresetSchema = z.object({
+  type: z.enum(["income", "expense", "transfer"]),
+  title: z
+    .string()
+    .trim()
+    .min(1, "กรุณากรอกชื่อรายการล่วงหน้า")
+    .max(140, "ชื่อรายการยาวเกิน 140 ตัวอักษร"),
+  default_amount: z
+    .number({ invalid_type_error: "จำนวนเงินต้องเป็นตัวเลข" })
+    .finite()
+    .positive("จำนวนเงินต้องมากกว่า 0")
+    .max(9999999999.99)
+    .nullable()
+    .optional(),
+  category_id: z.string().nullable().optional(),
+  person_name: z
+    .string()
+    .trim()
+    .max(100, "ชื่อผู้ที่เกี่ยวข้องยาวเกิน 100 ตัวอักษร")
+    .default(""),
+});

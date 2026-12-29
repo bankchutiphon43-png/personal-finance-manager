@@ -7,17 +7,21 @@ import {
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
+  BookmarkPlus,
   Camera,
   Check,
+  ListChecks,
   Loader2,
   Trash2,
   User,
   Wallet,
+  X,
 } from "lucide-react";
+import { ConfirmDeleteModal } from "@/components/ConfirmDeleteModal";
 import { apiRequest, useFinance } from "@/components/FinanceProvider";
 import { IconGlyph } from "@/components/IconGlyph";
 import { formatTHB, getTodayISO } from "@/lib/format";
-import type { Transaction, TransactionType } from "@/types/finance";
+import type { TitlePreset, Transaction, TransactionType } from "@/types/finance";
 
 async function compressImageToDataUrl(file: File): Promise<string> {
   if (!file.type.startsWith("image/")) {
@@ -75,7 +79,8 @@ export function TransactionForm({
   onSuccess?: () => void;
   onCancel?: () => void;
 }) {
-  const { accounts, categories, transactions, refresh, notify } = useFinance();
+  const { accounts, categories, transactions, titlePresets, categoryMap, refresh, notify } =
+    useFinance();
 
   const [type, setType] = useState<TransactionType>(initialTx?.type ?? defaultType);
   const [amount, setAmount] = useState<string>(initialTx ? String(initialTx.amount) : "");
@@ -97,9 +102,24 @@ export function TransactionForm({
   const [formError, setFormError] = useState<string | null>(null);
   const [duplicateWarning, setDuplicateWarning] = useState(false);
 
+  // Preset management UI state
+  const [savingPreset, setSavingPreset] = useState(false);
+  const [presetModalOpen, setPresetModalOpen] = useState(false);
+  const [newPresetTitle, setNewPresetTitle] = useState("");
+  const [newPresetAmount, setNewPresetAmount] = useState("");
+  const [newPresetPerson, setNewPresetPerson] = useState("");
+  const [newPresetCategoryId, setNewPresetCategoryId] = useState("");
+  const [deletePresetTarget, setDeletePresetTarget] = useState<TitlePreset | null>(null);
+  const [deletingPreset, setDeletingPreset] = useState(false);
+
   // Stable idempotency key per draft to prevent accidental double submissions
   const idempotencyKeyRef = useRef<string>(makeUuid());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const typePresets = useMemo(
+    () => titlePresets.filter((p) => p.type === type),
+    [titlePresets, type]
+  );
 
   const recentPeople = useMemo(() => {
     const seen = new Set<string>();
@@ -131,6 +151,96 @@ export function TransactionForm({
     toAccountId && toAccountId !== effectiveAccountId
       ? toAccountId
       : accounts.find((a) => a.id !== effectiveAccountId)?.id || "";
+
+  const applyPreset = (preset: TitlePreset) => {
+    setTitle(preset.title);
+    setDuplicateWarning(false);
+    if (preset.default_amount && preset.default_amount > 0) {
+      setAmount(String(preset.default_amount));
+    }
+    if (preset.category_id && type !== "transfer") {
+      if (filteredCategories.some((c) => c.id === preset.category_id)) {
+        setCategoryId(preset.category_id);
+      }
+    }
+    if (preset.person_name) {
+      setPersonName(preset.person_name);
+    }
+    notify(`เลือก “${preset.title}” แล้ว`, "info");
+  };
+
+  const handleQuickSavePreset = async () => {
+    const cleanTitle = title.trim();
+    if (!cleanTitle) {
+      notify("กรุณาพิมพ์ชื่อรายการก่อนกดบันทึก", "error");
+      return;
+    }
+    setSavingPreset(true);
+    try {
+      const numAmt = Number(amount);
+      await apiRequest("/api/presets", {
+        method: "POST",
+        body: JSON.stringify({
+          type,
+          title: cleanTitle,
+          default_amount: Number.isFinite(numAmt) && numAmt > 0 ? numAmt : null,
+          category_id: type === "transfer" ? null : selectedCategoryId || null,
+          person_name: personName.trim(),
+        }),
+      });
+      await refresh(true);
+      notify(`บันทึก “${cleanTitle}” ไว้ใช้ล่วงหน้าแล้ว`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "บันทึกรายการล่วงหน้าไม่สำเร็จ", "error");
+    } finally {
+      setSavingPreset(false);
+    }
+  };
+
+  const handleAddPresetFromModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanTitle = newPresetTitle.trim();
+    if (!cleanTitle) return;
+    setSavingPreset(true);
+    try {
+      const numAmt = Number(newPresetAmount);
+      await apiRequest("/api/presets", {
+        method: "POST",
+        body: JSON.stringify({
+          type,
+          title: cleanTitle,
+          default_amount: Number.isFinite(numAmt) && numAmt > 0 ? numAmt : null,
+          category_id: type === "transfer" ? null : newPresetCategoryId || null,
+          person_name: newPresetPerson.trim(),
+        }),
+      });
+      setNewPresetTitle("");
+      setNewPresetAmount("");
+      setNewPresetPerson("");
+      setNewPresetCategoryId("");
+      await refresh(true);
+      notify(`เพิ่ม “${cleanTitle}” ไว้ใช้ล่วงหน้าแล้ว`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "เพิ่มรายการล่วงหน้าไม่สำเร็จ", "error");
+    } finally {
+      setSavingPreset(false);
+    }
+  };
+
+  const handleConfirmDeletePreset = async () => {
+    if (!deletePresetTarget) return;
+    setDeletingPreset(true);
+    try {
+      await apiRequest(`/api/presets/${deletePresetTarget.id}`, { method: "DELETE" });
+      await refresh(true);
+      notify(`ลบชื่อรายการล่วงหน้า “${deletePresetTarget.title}” แล้ว`);
+      setDeletePresetTarget(null);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "ลบรายการล่วงหน้าไม่สำเร็จ", "error");
+    } finally {
+      setDeletingPreset(false);
+    }
+  };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -268,7 +378,10 @@ export function TransactionForm({
     );
   }
 
+  const typeLabel = type === "income" ? "รายรับ" : type === "transfer" ? "โอนเงิน" : "รายจ่าย";
+
   return (
+    <>
     <form onSubmit={(e) => handleSubmit(e, false)} className="space-y-5">
       {/* Segmented Transaction Type Switcher */}
       <div className="grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl bg-slate-100 dark:bg-slate-800/90">
@@ -359,31 +472,86 @@ export function TransactionForm({
       {/* Details Card */}
       <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
-              ชื่อรายการ *
-            </label>
-            <input
-              type="text"
-              placeholder={
-                type === "income"
-                  ? "เช่น เงินเดือนประจำเดือน"
-                  : type === "transfer"
-                  ? "เช่น โอนเข้าบัญชีออมทรัพย์"
-                  : "เช่น ข้าวกลางวัน, ค่ารถไฟฟ้า"
-              }
-              value={title}
-              onChange={(e) => {
-                setTitle(e.target.value);
-                setDuplicateWarning(false);
-              }}
-              maxLength={140}
-              className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-              required
-            />
+          <div className="sm:col-span-2">
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                ชื่อรายการ *
+              </label>
+              <button
+                type="button"
+                onClick={() => setPresetModalOpen(true)}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+              >
+                <ListChecks className="w-3.5 h-3.5" />
+                <span>จัดการรายการล่วงหน้า ({typePresets.length})</span>
+              </button>
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                list="title-preset-suggestions"
+                placeholder={
+                  type === "income"
+                    ? "พิมพ์เอง หรือเลือกจากรายการล่วงหน้า เช่น เงินเดือน"
+                    : type === "transfer"
+                    ? "พิมพ์เอง หรือเลือกจากรายการล่วงหน้า เช่น โอนเข้าบัญชีออมทรัพย์"
+                    : "พิมพ์เอง หรือเลือกจากรายการล่วงหน้า เช่น ข้าวกลางวัน, ค่ารถไฟฟ้า"
+                }
+                value={title}
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  setDuplicateWarning(false);
+                }}
+                maxLength={140}
+                className="flex-1 min-w-0 min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                required
+              />
+              <button
+                type="button"
+                disabled={savingPreset}
+                onClick={handleQuickSavePreset}
+                title="บันทึกชื่อรายการนี้ไว้ใช้ซ้ำภายหลัง"
+                className="shrink-0 inline-flex items-center gap-1 px-3 min-h-[44px] rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-500/15 dark:hover:bg-blue-500/25 text-blue-700 dark:text-blue-300 text-xs font-semibold disabled:opacity-50 transition-colors"
+              >
+                <BookmarkPlus className="w-3.5 h-3.5" />
+                <span>บันทึก</span>
+              </button>
+            </div>
+            <datalist id="title-preset-suggestions">
+              {typePresets.map((p) => (
+                <option key={p.id} value={p.title} />
+              ))}
+            </datalist>
+
+            {typePresets.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5 mt-2">
+                {typePresets.slice(0, 10).map((p) => {
+                  const isActive = title.trim().toLowerCase() === p.title.toLowerCase();
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => applyPreset(p)}
+                      className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors ${
+                        isActive
+                          ? "bg-blue-600 text-white"
+                          : "bg-blue-50 hover:bg-blue-100 dark:bg-blue-500/15 dark:hover:bg-blue-500/25 text-blue-700 dark:text-blue-300"
+                      }`}
+                    >
+                      {p.title}
+                      {p.default_amount ? ` · ฿${p.default_amount.toLocaleString()}` : ""}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-1.5">
+                พิมพ์ชื่อรายการแล้วกด “บันทึก” หรือกด “จัดการรายการล่วงหน้า” เพื่อเพิ่มรายการที่ใช้บ่อยไว้ดึงมาใช้ได้ใน 1 แตะ
+              </p>
+            )}
           </div>
 
-          <div>
+          <div className="sm:col-span-2">
             <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
               วันที่ทำรายการ *
             </label>
@@ -671,5 +839,159 @@ export function TransactionForm({
         </button>
       </div>
     </form>
+
+    {/* Manage Pre-saved Transaction Titles Modal */}
+    {presetModalOpen && (
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+        onClick={() => setPresetModalOpen(false)}
+      >
+        <div
+          className="w-full sm:max-w-md bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl p-6 border border-slate-200 dark:border-slate-800 shadow-2xl max-h-[90dvh] overflow-y-auto"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+              จัดการชื่อรายการล่วงหน้า ({typeLabel})
+            </h3>
+            <button
+              type="button"
+              onClick={() => setPresetModalOpen(false)}
+              className="p-2 rounded-xl text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              aria-label="ปิดหน้าต่าง"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <form
+            onSubmit={handleAddPresetFromModal}
+            className="space-y-2.5 pb-4 mb-4 border-b border-slate-100 dark:border-slate-800"
+          >
+            <input
+              type="text"
+              required
+              maxLength={140}
+              value={newPresetTitle}
+              onChange={(e) => setNewPresetTitle(e.target.value)}
+              placeholder="ชื่อรายการที่ใช้บ่อย เช่น กาแฟ, ค่าทางด่วน, เงินเดือน"
+              className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                min="0"
+                value={newPresetAmount}
+                onChange={(e) => setNewPresetAmount(e.target.value)}
+                placeholder="จำนวนเงินประจำ (ไม่บังคับ)"
+                className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums text-slate-900 dark:text-white"
+              />
+              <input
+                type="text"
+                maxLength={100}
+                value={newPresetPerson}
+                onChange={(e) => setNewPresetPerson(e.target.value)}
+                placeholder="ผู้ที่เกี่ยวข้อง (ไม่บังคับ)"
+                className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+              />
+            </div>
+            {type !== "transfer" && (
+              <select
+                value={newPresetCategoryId}
+                onChange={(e) => setNewPresetCategoryId(e.target.value)}
+                className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+              >
+                <option value="">ไม่ระบุหมวดหมู่ล่วงหน้า</option>
+                {filteredCategories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    หมวด: {c.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button
+              type="submit"
+              disabled={savingPreset}
+              className="w-full min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold"
+            >
+              {savingPreset ? "กำลังบันทึก..." : "+ เพิ่มรายการล่วงหน้า"}
+            </button>
+          </form>
+
+          <div className="space-y-2 max-h-64 overflow-y-auto">
+            {typePresets.length === 0 ? (
+              <p className="text-xs text-slate-400 text-center py-6">
+                ยังไม่มีชื่อรายการที่บันทึกไว้สำหรับ{typeLabel}
+              </p>
+            ) : (
+              typePresets.map((p) => {
+                const cat = p.category_id ? categoryMap.get(p.category_id) : null;
+                const meta = [
+                  p.default_amount ? formatTHB(p.default_amount) : "",
+                  cat ? cat.name : "",
+                  p.person_name || "",
+                ]
+                  .filter(Boolean)
+                  .join(" • ");
+                return (
+                  <div
+                    key={p.id}
+                    className="flex items-center justify-between gap-2 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/70"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                        {p.title}
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        {meta || "ชื่อรายการอย่างเดียว"}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          applyPreset(p);
+                          setPresetModalOpen(false);
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
+                      >
+                        ใช้
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeletePresetTarget(p)}
+                        className="px-2 py-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/15 text-xs font-semibold"
+                      >
+                        ลบ
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </div>
+    )}
+
+    <ConfirmDeleteModal
+      open={Boolean(deletePresetTarget)}
+      title="ยืนยันการลบรายการล่วงหน้า?"
+      description={
+        deletePresetTarget
+          ? `ต้องการลบชื่อรายการล่วงหน้า “${deletePresetTarget.title}” ใช่หรือไม่?`
+          : ""
+      }
+      warning="รายการธุรกรรมเดิมที่คุณบันทึกไปแล้วจะยังคงอยู่ตามปกติ"
+      confirmLabel="ลบรายการล่วงหน้า"
+      loading={deletingPreset}
+      onConfirm={handleConfirmDeletePreset}
+      onCancel={() => setDeletePresetTarget(null)}
+    />
+    </>
   );
 }

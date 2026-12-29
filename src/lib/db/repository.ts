@@ -12,6 +12,7 @@ import type {
   SavingsGoal,
   SavingsTransaction,
   SavingsTxType,
+  TitlePreset,
   Transaction,
   TransactionType,
 } from "@/types/finance";
@@ -1132,19 +1133,187 @@ export async function deleteSavingsTransaction(userId: string, id: string): Prom
 }
 
 // ============================================================================
+// TITLE PRESETS (Pre-saved Transaction Titles)
+// ============================================================================
+
+function mapSqliteTitlePreset(row: Record<string, unknown>): TitlePreset {
+  return {
+    id: String(row.id),
+    user_id: String(row.user_id),
+    type: row.type as TransactionType,
+    title: String(row.title),
+    default_amount:
+      row.default_amount === null || row.default_amount === undefined
+        ? null
+        : roundMoney(Number(row.default_amount)),
+    category_id: row.category_id ? String(row.category_id) : null,
+    person_name: String(row.person_name ?? ""),
+    created_at: String(row.created_at),
+  };
+}
+
+export async function listTitlePresets(userId: string): Promise<TitlePreset[]> {
+  if (isSupabaseConfigured()) {
+    const sb = await createSupabaseServerClient();
+    const { data, error } = await sb
+      .from("title_presets")
+      .select("*")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false });
+    if (error) throw new Error(error.message);
+    return (data ?? []).map((p) => ({
+      ...p,
+      default_amount:
+        p.default_amount === null || p.default_amount === undefined
+          ? null
+          : roundMoney(Number(p.default_amount)),
+      person_name: String(p.person_name ?? ""),
+    })) as TitlePreset[];
+  }
+  const db = getSqliteDb();
+  const rows = db
+    .prepare("SELECT * FROM title_presets WHERE user_id = ? ORDER BY created_at DESC")
+    .all(userId) as Record<string, unknown>[];
+  return rows.map(mapSqliteTitlePreset);
+}
+
+export async function upsertTitlePreset(
+  userId: string,
+  input: {
+    type: TransactionType;
+    title: string;
+    default_amount?: number | null;
+    category_id?: string | null;
+    person_name?: string;
+  }
+): Promise<TitlePreset> {
+  const cleanTitle = input.title.trim();
+  const defaultAmount =
+    input.default_amount !== null && input.default_amount !== undefined && input.default_amount > 0
+      ? roundMoney(input.default_amount)
+      : null;
+  const categoryId = input.type === "transfer" ? null : input.category_id || null;
+  const personName = (input.person_name ?? "").trim();
+
+  if (isSupabaseConfigured()) {
+    const sb = await createSupabaseServerClient();
+    const { data: existing } = await sb
+      .from("title_presets")
+      .select("id")
+      .eq("user_id", userId)
+      .eq("type", input.type)
+      .ilike("title", cleanTitle)
+      .maybeSingle();
+
+    if (existing) {
+      const { data, error } = await sb
+        .from("title_presets")
+        .update({
+          title: cleanTitle,
+          default_amount: defaultAmount,
+          category_id: categoryId,
+          person_name: personName,
+        })
+        .eq("id", existing.id)
+        .eq("user_id", userId)
+        .select("*")
+        .single();
+      if (error || !data) throw new Error(error?.message || "อัปเดตรายการล่วงหน้าไม่สำเร็จ");
+      return {
+        ...data,
+        default_amount: data.default_amount == null ? null : roundMoney(Number(data.default_amount)),
+        person_name: String(data.person_name ?? ""),
+      } as TitlePreset;
+    }
+
+    const { data, error } = await sb
+      .from("title_presets")
+      .insert({
+        user_id: userId,
+        type: input.type,
+        title: cleanTitle,
+        default_amount: defaultAmount,
+        category_id: categoryId,
+        person_name: personName,
+      })
+      .select("*")
+      .single();
+    if (error || !data) throw new Error(error?.message || "บันทึกรายการล่วงหน้าไม่สำเร็จ");
+    return {
+      ...data,
+      default_amount: data.default_amount == null ? null : roundMoney(Number(data.default_amount)),
+      person_name: String(data.person_name ?? ""),
+    } as TitlePreset;
+  }
+
+  const db = getSqliteDb();
+  const existing = db
+    .prepare(
+      "SELECT id FROM title_presets WHERE user_id = ? AND type = ? AND LOWER(title) = LOWER(?)"
+    )
+    .get(userId, input.type, cleanTitle) as { id: string } | undefined;
+
+  if (existing) {
+    db.prepare(
+      `UPDATE title_presets
+       SET title = ?, default_amount = ?, category_id = ?, person_name = ?
+       WHERE id = ? AND user_id = ?`
+    ).run(cleanTitle, defaultAmount, categoryId, personName, existing.id, userId);
+    const updated = db
+      .prepare("SELECT * FROM title_presets WHERE id = ?")
+      .get(existing.id) as Record<string, unknown>;
+    return mapSqliteTitlePreset(updated);
+  }
+
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO title_presets (id, user_id, type, title, default_amount, category_id, person_name, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(id, userId, input.type, cleanTitle, defaultAmount, categoryId, personName, now);
+  const created = db
+    .prepare("SELECT * FROM title_presets WHERE id = ?")
+    .get(id) as Record<string, unknown>;
+  return mapSqliteTitlePreset(created);
+}
+
+export async function deleteTitlePreset(userId: string, id: string): Promise<void> {
+  if (isSupabaseConfigured()) {
+    const sb = await createSupabaseServerClient();
+    const { error } = await sb
+      .from("title_presets")
+      .delete()
+      .eq("id", id)
+      .eq("user_id", userId);
+    if (error) throw new Error(error.message);
+    return;
+  }
+  const db = getSqliteDb();
+  db.prepare("DELETE FROM title_presets WHERE id = ? AND user_id = ?").run(id, userId);
+}
+
+// ============================================================================
 // FULL BACKUP EXPORT
 // ============================================================================
 
 export async function exportUserBackup(userId: string): Promise<BackupPayload> {
-  const [accounts, categories, transactions, budgets, savings_goals, savings_transactions] =
-    await Promise.all([
-      listAccounts(userId),
-      listCategories(userId),
-      listTransactions(userId),
-      listBudgets(userId),
-      listSavingsGoals(userId),
-      listSavingsTransactions(userId),
-    ]);
+  const [
+    accounts,
+    categories,
+    transactions,
+    budgets,
+    savings_goals,
+    savings_transactions,
+    title_presets,
+  ] = await Promise.all([
+    listAccounts(userId),
+    listCategories(userId),
+    listTransactions(userId),
+    listBudgets(userId),
+    listSavingsGoals(userId),
+    listSavingsTransactions(userId),
+    listTitlePresets(userId),
+  ]);
 
   return {
     version: "1.0",
@@ -1155,5 +1324,6 @@ export async function exportUserBackup(userId: string): Promise<BackupPayload> {
     budgets,
     savings_goals,
     savings_transactions,
+    title_presets,
   };
 }

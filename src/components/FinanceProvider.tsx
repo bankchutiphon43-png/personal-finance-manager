@@ -16,6 +16,7 @@ import type {
   SavingsGoal,
   SavingsTransaction,
   ThemePreference,
+  TitlePreset,
   Transaction,
   UserProfile,
 } from "@/types/finance";
@@ -39,6 +40,7 @@ interface FinanceContextValue {
   budgets: Budget[];
   savingsGoals: SavingsGoal[];
   savingsTransactions: SavingsTransaction[];
+  titlePresets: TitlePreset[];
   loading: boolean;
   error: string | null;
   theme: ThemePreference;
@@ -84,6 +86,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const [budgets, setBudgets] = useState<Budget[]>([]);
   const [savingsGoals, setSavingsGoals] = useState<SavingsGoal[]>([]);
   const [savingsTransactions, setSavingsTransactions] = useState<SavingsTransaction[]>([]);
+  const [titlePresets, setTitlePresets] = useState<TitlePreset[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [theme, setThemeState] = useState<ThemePreference>("system");
@@ -188,6 +191,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         setBudgets(data.budgets ?? []);
         setSavingsGoals(data.savings_goals ?? []);
         setSavingsTransactions(data.savings_transactions ?? []);
+        setTitlePresets(data.title_presets ?? []);
         if (data.user?.theme) {
           setThemeState(data.user.theme);
           if (typeof window !== "undefined") {
@@ -218,6 +222,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       setBudgets([]);
       setSavingsGoals([]);
       setSavingsTransactions([]);
+      setTitlePresets([]);
       router.replace("/auth");
       notify("ออกจากระบบเรียบร้อยแล้ว", "info");
     }
@@ -235,6 +240,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       budgets,
       savingsGoals,
       savingsTransactions,
+      titlePresets,
       loading,
       error,
       theme,
@@ -256,6 +262,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       budgets,
       savingsGoals,
       savingsTransactions,
+      titlePresets,
       loading,
       error,
       theme,

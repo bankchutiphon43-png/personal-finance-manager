@@ -122,6 +122,21 @@ export function getSqliteDb(): DatabaseSync {
 
     CREATE INDEX IF NOT EXISTS idx_savings_tx_user_goal
       ON savings_transactions(user_id, goal_id, transaction_date DESC);
+
+    CREATE TABLE IF NOT EXISTS title_presets (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      type TEXT NOT NULL CHECK (type IN ('income', 'expense', 'transfer')),
+      title TEXT NOT NULL,
+      default_amount REAL CHECK (default_amount IS NULL OR default_amount > 0),
+      category_id TEXT REFERENCES categories(id) ON DELETE SET NULL,
+      person_name TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE (user_id, type, title)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_title_presets_user_type
+      ON title_presets(user_id, type, created_at DESC);
   `);
 
   // Safe migration for existing SQLite databases created before person_name existed
