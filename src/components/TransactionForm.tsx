@@ -575,7 +575,7 @@ export function TransactionForm({
               </div>
               <div className="min-w-0">
                 <p className="text-xs font-bold text-indigo-950 dark:text-indigo-100">
-                  ดึงจากรายการที่ต้องจ่าย ({formatThaiMonth(activeMonth, true)})
+                  ดึงจากรายการที่ต้องจ่าย ({formatThaiMonth(activeMonth, "short")})
                 </p>
                 <p className="text-[11px] text-indigo-700/80 dark:text-indigo-300/80">
                   แตะเลือกรายการเพื่อเติมข้อมูลอัตโนมัติ เมื่อบันทึกแล้วจะติ๊ก “จ่ายแล้ว” ให้ทันที
