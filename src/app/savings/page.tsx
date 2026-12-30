@@ -390,7 +390,7 @@ export default function SavingsPage() {
               ยังไม่มีประวัติการบันทึกเงินออม
             </p>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            <div className="max-h-[380px] overflow-y-auto custom-scrollbar pr-2 divide-y divide-slate-100 dark:divide-slate-800">
               {savingsTransactions.map((tx) => {
                 const goal = goalMap.get(tx.goal_id);
                 const acc = tx.account_id ? accountMap.get(tx.account_id) : null;

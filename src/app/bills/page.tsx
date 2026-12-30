@@ -739,7 +739,7 @@ export default function BillsPage() {
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div className="max-h-[340px] overflow-y-auto custom-scrollbar pr-1.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {personSummaries.map((p) => {
                 const isSelected = activePersonKey === p.key;
                 const allDone = p.remainingTotal <= 0;
@@ -1403,7 +1403,7 @@ export default function BillsPage() {
               {billPresets.length === 0 ? (
                 <p className="text-xs text-slate-400 text-center py-4">ยังไม่มีรายการที่บันทึกไว้</p>
               ) : (
-                <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[260px] overflow-y-auto">
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[260px] overflow-y-auto custom-scrollbar pr-2">
                   {billPresets.map((p) => {
                     const inMonth = existingKeysInMonth.has(normKey(p.title));
                     return (

@@ -90,4 +90,8 @@
   .print-break-inside-avoid {
     break-inside: avoid;
   }
+  .custom-scrollbar {
+    max-height: none !important;
+    overflow: visible !important;
+  }
 }

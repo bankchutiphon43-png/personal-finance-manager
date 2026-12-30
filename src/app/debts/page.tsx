@@ -629,8 +629,8 @@ export default function DebtsPage() {
           {combinedPayments.length === 0 ? (
             <p className="text-xs text-slate-400 text-center py-6">ยังไม่มีประวัติการจ่ายหนี้</p>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {combinedPayments.slice(0, 40).map((p) => {
+            <div className="max-h-[380px] overflow-y-auto custom-scrollbar pr-2 divide-y divide-slate-100 dark:divide-slate-800">
+              {combinedPayments.map((p) => {
                 const d = debtMap.get(p.debt_id);
                 const acc = p.account_id ? accountMap.get(p.account_id) : null;
                 const isSynced = p.source === "transaction";

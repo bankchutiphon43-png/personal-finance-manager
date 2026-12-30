@@ -185,7 +185,7 @@ export default function DashboardPage() {
     };
   }, [accounts, savingsGoals, transactions, currentMonth, prevMonth, categoryMap]);
 
-  const recentTransactions = useMemo(() => transactions.slice(0, 6), [transactions]);
+  const recentTransactions = useMemo(() => transactions.slice(0, 30), [transactions]);
 
   return (
     <AppShell
@@ -573,8 +573,8 @@ export default function DashboardPage() {
                     </PieChart>
                   </ResponsiveContainer>
                 </div>
-                <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
-                  {metrics.categoryBreakdown.slice(0, 5).map((item) => (
+                <div className="space-y-2 max-h-40 overflow-y-auto custom-scrollbar pr-2">
+                  {metrics.categoryBreakdown.map((item) => (
                     <div key={item.id} className="flex items-center justify-between text-xs">
                       <div className="flex items-center gap-2 min-w-0">
                         <span
@@ -660,36 +660,43 @@ export default function DashboardPage() {
                   ยังไม่มีข้อมูลค่าใช้จ่ายในเดือนนี้
                 </p>
               ) : (
-                <div className="space-y-3">
-                  {metrics.categoryBreakdown.slice(0, 6).map((item) => (
-                    <div key={item.id} className="space-y-1.5">
-                      <div className="flex items-center justify-between text-xs">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            className="w-6 h-6 rounded-lg flex items-center justify-center text-white shrink-0"
-                            style={{ backgroundColor: item.color }}
-                          >
-                            <IconGlyph name={item.icon} className="w-3.5 h-3.5" />
-                          </span>
-                          <span className="font-medium text-slate-700 dark:text-slate-200 truncate">
-                            {item.name}
+                <div className="space-y-2">
+                  <div className="space-y-3 max-h-[260px] overflow-y-auto custom-scrollbar pr-2">
+                    {metrics.categoryBreakdown.map((item) => (
+                      <div key={item.id} className="space-y-1.5">
+                        <div className="flex items-center justify-between text-xs">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="w-6 h-6 rounded-lg flex items-center justify-center text-white shrink-0"
+                              style={{ backgroundColor: item.color }}
+                            >
+                              <IconGlyph name={item.icon} className="w-3.5 h-3.5" />
+                            </span>
+                            <span className="font-medium text-slate-700 dark:text-slate-200 truncate">
+                              {item.name}
+                            </span>
+                          </div>
+                          <span className="font-semibold tabular-nums text-slate-900 dark:text-white">
+                            {formatTHB(item.value)}
                           </span>
                         </div>
-                        <span className="font-semibold tabular-nums text-slate-900 dark:text-white">
-                          {formatTHB(item.value)}
-                        </span>
+                        <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                          <div
+                            className="h-full rounded-full transition-all"
+                            style={{
+                              width: `${Math.min(100, item.percent)}%`,
+                              backgroundColor: item.color,
+                            }}
+                          />
+                        </div>
                       </div>
-                      <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                        <div
-                          className="h-full rounded-full transition-all"
-                          style={{
-                            width: `${Math.min(100, item.percent)}%`,
-                            backgroundColor: item.color,
-                          }}
-                        />
-                      </div>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
+                  {metrics.categoryBreakdown.length > 5 && (
+                    <p className="text-[11px] text-slate-400 dark:text-slate-500 text-center">
+                      เลื่อนขึ้น–ลงเพื่อดูครบทั้งหมด {metrics.categoryBreakdown.length} หมวดหมู่
+                    </p>
+                  )}
                 </div>
               )}
             </div>
@@ -723,64 +730,71 @@ export default function DashboardPage() {
                 </Link>
               </div>
             ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                {recentTransactions.map((tx) => {
-                  const cat = tx.category_id ? categoryMap.get(tx.category_id) : null;
-                  const acc = accountMap.get(tx.account_id);
-                  const toAcc = tx.to_account_id ? accountMap.get(tx.to_account_id) : null;
-                  return (
-                    <div
-                      key={tx.id}
-                      className="py-3.5 flex items-center justify-between gap-3"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span
-                          className="w-10 h-10 rounded-2xl flex items-center justify-center text-white shrink-0"
-                          style={{
-                            backgroundColor:
-                              tx.type === "transfer" ? "#2563EB" : cat?.color || "#64748B",
-                          }}
-                        >
-                          {tx.type === "transfer" ? (
-                            <ArrowLeftRight className="w-5 h-5" />
-                          ) : (
-                            <IconGlyph name={cat?.icon} className="w-5 h-5" />
-                          )}
-                        </span>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                              {tx.title}
-                            </p>
-                            {tx.person_name && (
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                                {tx.person_name}
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                            {formatThaiDate(tx.transaction_date)} •{" "}
-                            {tx.type === "transfer"
-                              ? `${acc?.name || "-"} → ${toAcc?.name || "-"}`
-                              : `${cat?.name || "ไม่ระบุ"} • ${acc?.name || "-"}`}
-                          </p>
-                        </div>
-                      </div>
-                      <p
-                        className={`text-sm font-bold tabular-nums shrink-0 ${
-                          tx.type === "income"
-                            ? "text-emerald-600 dark:text-emerald-400"
-                            : tx.type === "expense"
-                            ? "text-rose-600 dark:text-rose-400"
-                            : "text-blue-600 dark:text-blue-400"
-                        }`}
+              <div className="space-y-2">
+                <div className="max-h-[380px] overflow-y-auto custom-scrollbar pr-2 divide-y divide-slate-100 dark:divide-slate-800">
+                  {recentTransactions.map((tx) => {
+                    const cat = tx.category_id ? categoryMap.get(tx.category_id) : null;
+                    const acc = accountMap.get(tx.account_id);
+                    const toAcc = tx.to_account_id ? accountMap.get(tx.to_account_id) : null;
+                    return (
+                      <div
+                        key={tx.id}
+                        className="py-3.5 flex items-center justify-between gap-3"
                       >
-                        {tx.type === "income" ? "+" : tx.type === "expense" ? "-" : ""}
-                        {formatTHB(tx.amount)}
-                      </p>
-                    </div>
-                  );
-                })}
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span
+                            className="w-10 h-10 rounded-2xl flex items-center justify-center text-white shrink-0"
+                            style={{
+                              backgroundColor:
+                                tx.type === "transfer" ? "#2563EB" : cat?.color || "#64748B",
+                            }}
+                          >
+                            {tx.type === "transfer" ? (
+                              <ArrowLeftRight className="w-5 h-5" />
+                            ) : (
+                              <IconGlyph name={cat?.icon} className="w-5 h-5" />
+                            )}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                                {tx.title}
+                              </p>
+                              {tx.person_name && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                                  {tx.person_name}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                              {formatThaiDate(tx.transaction_date)} •{" "}
+                              {tx.type === "transfer"
+                                ? `${acc?.name || "-"} → ${toAcc?.name || "-"}`
+                                : `${cat?.name || "ไม่ระบุ"} • ${acc?.name || "-"}`}
+                            </p>
+                          </div>
+                        </div>
+                        <p
+                          className={`text-sm font-bold tabular-nums shrink-0 ${
+                            tx.type === "income"
+                              ? "text-emerald-600 dark:text-emerald-400"
+                              : tx.type === "expense"
+                              ? "text-rose-600 dark:text-rose-400"
+                              : "text-blue-600 dark:text-blue-400"
+                          }`}
+                        >
+                          {tx.type === "income" ? "+" : tx.type === "expense" ? "-" : ""}
+                          {formatTHB(tx.amount)}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+                {recentTransactions.length > 5 && (
+                  <p className="text-[11px] text-slate-400 dark:text-slate-500 text-center">
+                    เลื่อนขึ้น–ลงเพื่อดูรายการล่าสุด {recentTransactions.length} รายการ
+                  </p>
+                )}
               </div>
             )}
           </div>

@@ -602,8 +602,8 @@ export function TransactionForm({
             )}
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            {unpaidBillsForMonth.slice(0, 10).map((b) => {
+          <div className="max-h-[132px] overflow-y-auto custom-scrollbar pr-1.5 flex flex-wrap gap-2">
+            {unpaidBillsForMonth.map((b) => {
               const isPicked = selectedBillId === b.id;
               return (
                 <button
@@ -1229,7 +1229,7 @@ export function TransactionForm({
             </button>
           </form>
 
-          <div className="space-y-2 max-h-64 overflow-y-auto">
+          <div className="space-y-2 max-h-64 overflow-y-auto custom-scrollbar pr-2">
             {typePresets.length === 0 ? (
               <p className="text-xs text-slate-400 text-center py-6">
                 ยังไม่มีชื่อรายการที่บันทึกไว้สำหรับ{typeLabel}

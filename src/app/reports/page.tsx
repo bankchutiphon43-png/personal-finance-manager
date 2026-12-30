@@ -509,7 +509,7 @@ export default function ReportsPage() {
                     </PieChart>
                   </ResponsiveContainer>
                 </div>
-                <div className="space-y-2 max-h-44 overflow-y-auto">
+                <div className="space-y-2 max-h-44 overflow-y-auto custom-scrollbar pr-2">
                   {report.categoriesBreakdown.map((item) => (
                     <div key={item.id} className="flex items-center justify-between text-xs">
                       <div className="flex items-center gap-2 min-w-0">
@@ -540,7 +540,7 @@ export default function ReportsPage() {
             <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white mb-4">
               สรุปตามผู้ที่เกี่ยวข้อง ({report.personBreakdown.length} คน)
             </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div className="max-h-[340px] overflow-y-auto custom-scrollbar pr-1.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {report.personBreakdown.map((p) => (
                 <div
                   key={p.name}
