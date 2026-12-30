@@ -14,6 +14,7 @@ import {
   Plus,
   RotateCcw,
   Trash2,
+  Users,
   X,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
@@ -109,6 +110,7 @@ export default function BillsPage() {
   const currentMonth = getCurrentMonthISO();
   const [selectedMonth, setSelectedMonth] = useState(currentMonth);
   const [filter, setFilter] = useState<"all" | "unpaid" | "paid">("all");
+  const [selectedPersonKey, setSelectedPersonKey] = useState<string | null>(null);
 
   // Create / Edit modal
   const [modalOpen, setModalOpen] = useState(false);
@@ -249,11 +251,78 @@ export default function BillsPage() {
     ).length;
   }, [monthlyBills, existingKeysInMonth, selectedMonth]);
 
+  const personSummaries = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        key: string;
+        label: string;
+        isUnspecified: boolean;
+        totalDue: number;
+        paidTotal: number;
+        remainingTotal: number;
+        totalCount: number;
+        paidCount: number;
+        unpaidCount: number;
+      }
+    >();
+
+    for (const item of enrichedMonthBills) {
+      const clean = (item.bill.person_name || "").trim();
+      const key = clean ? normKey(clean) : "__UNSPECIFIED__";
+      const cur = map.get(key) ?? {
+        key,
+        label: clean || "ไม่ระบุผู้ที่เกี่ยวข้อง",
+        isUnspecified: !clean,
+        totalDue: 0,
+        paidTotal: 0,
+        remainingTotal: 0,
+        totalCount: 0,
+        paidCount: 0,
+        unpaidCount: 0,
+      };
+      cur.totalDue = roundMoney(cur.totalDue + item.bill.amount);
+      cur.totalCount += 1;
+      if (item.effectivePaid) {
+        cur.paidTotal = roundMoney(cur.paidTotal + item.bill.amount);
+        cur.paidCount += 1;
+      } else {
+        cur.remainingTotal = roundMoney(cur.remainingTotal + item.bill.amount);
+        cur.unpaidCount += 1;
+      }
+      map.set(key, cur);
+    }
+
+    return Array.from(map.values())
+      .map((p) => ({
+        ...p,
+        pct: p.totalDue > 0 ? Math.min(100, (p.paidTotal / p.totalDue) * 100) : 0,
+      }))
+      .sort((a, b) => {
+        if (a.isUnspecified !== b.isUnspecified) return a.isUnspecified ? 1 : -1;
+        if (b.remainingTotal !== a.remainingTotal) return b.remainingTotal - a.remainingTotal;
+        return b.totalDue - a.totalDue;
+      });
+  }, [enrichedMonthBills]);
+
+  const activePersonKey =
+    selectedPersonKey && personSummaries.some((p) => p.key === selectedPersonKey)
+      ? selectedPersonKey
+      : null;
+
   const visibleBills = useMemo(() => {
-    if (filter === "unpaid") return enrichedMonthBills.filter((x) => !x.effectivePaid);
-    if (filter === "paid") return enrichedMonthBills.filter((x) => x.effectivePaid);
-    return enrichedMonthBills;
-  }, [enrichedMonthBills, filter]);
+    let list = enrichedMonthBills;
+    if (activePersonKey) {
+      list = list.filter((x) => {
+        const clean = (x.bill.person_name || "").trim();
+        const key = clean ? normKey(clean) : "__UNSPECIFIED__";
+        return key === activePersonKey;
+      });
+    }
+    if (filter === "unpaid") return list.filter((x) => !x.effectivePaid);
+    if (filter === "paid") return list.filter((x) => x.effectivePaid);
+    return list;
+  }, [enrichedMonthBills, filter, activePersonKey]);
 
   const openCreateModal = () => {
     setEditing(null);
@@ -642,29 +711,149 @@ export default function BillsPage() {
           )}
         </section>
 
+        {/* Per-Person Summary Section */}
+        {personSummaries.length > 0 && (
+          <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                  <Users className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                    สรุปยอดตามผู้ที่เกี่ยวข้อง ({personSummaries.length})
+                  </h2>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    แตะที่รายชื่อเพื่อกรองดูเฉพาะรายการของคนนั้นในเดือน{formatThaiMonth(selectedMonth, "short")}
+                  </p>
+                </div>
+              </div>
+              {activePersonKey && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedPersonKey(null)}
+                  className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors"
+                >
+                  แสดงทุกคน
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {personSummaries.map((p) => {
+                const isSelected = activePersonKey === p.key;
+                const allDone = p.remainingTotal <= 0;
+                return (
+                  <button
+                    key={p.key}
+                    type="button"
+                    onClick={() => setSelectedPersonKey(isSelected ? null : p.key)}
+                    className={`text-left rounded-2xl p-3.5 border transition-all ${
+                      isSelected
+                        ? "border-indigo-500 bg-indigo-50/70 dark:bg-indigo-500/15 ring-2 ring-indigo-300/60 dark:ring-indigo-500/40"
+                        : "border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 hover:border-indigo-300 dark:hover:border-indigo-700"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                          {p.label}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          จ่ายแล้ว {p.paidCount}/{p.totalCount} รายการ
+                        </p>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                          allDone
+                            ? "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+                            : "bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300"
+                        }`}
+                      >
+                        {allDone ? "ครบแล้ว" : `ค้าง ${p.unpaidCount}`}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1.5 mt-3 pt-2.5 border-t border-slate-200/70 dark:border-slate-700/70 text-[11px]">
+                      <div>
+                        <p className="text-slate-400">ต้องจ่าย</p>
+                        <p className="font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">
+                          {formatTHB(p.totalDue)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-slate-400">จ่ายแล้ว</p>
+                        <p className="font-bold text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">
+                          {formatTHB(p.paidTotal)}
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-slate-400">คงเหลือ</p>
+                        <p
+                          className={`font-bold tabular-nums mt-0.5 ${
+                            allDone
+                              ? "text-emerald-600 dark:text-emerald-400"
+                              : "text-rose-600 dark:text-rose-400"
+                          }`}
+                        >
+                          {formatTHB(p.remainingTotal)}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="mt-2.5 h-1.5 rounded-full bg-slate-200/80 dark:bg-slate-700 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          allDone ? "bg-emerald-500" : "bg-indigo-500"
+                        }`}
+                        style={{ width: `${p.pct}%` }}
+                      />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
         {/* Filter Tabs */}
         {summary.totalCount > 0 && (
-          <div className="inline-flex gap-1 p-1 rounded-2xl bg-slate-200/70 dark:bg-slate-800">
-            {(
-              [
-                ["all", `ทั้งหมด (${summary.totalCount})`],
-                ["unpaid", `ยังไม่จ่าย (${summary.unpaidCount})`],
-                ["paid", `จ่ายแล้ว (${summary.paidCount})`],
-              ] as const
-            ).map(([key, label]) => (
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex gap-1 p-1 rounded-2xl bg-slate-200/70 dark:bg-slate-800">
+              {(
+                [
+                  ["all", `ทั้งหมด (${summary.totalCount})`],
+                  ["unpaid", `ยังไม่จ่าย (${summary.unpaidCount})`],
+                  ["paid", `จ่ายแล้ว (${summary.paidCount})`],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setFilter(key)}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                    filter === key
+                      ? "bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-sm"
+                      : "text-slate-600 dark:text-slate-300"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {activePersonKey && (
               <button
-                key={key}
                 type="button"
-                onClick={() => setFilter(key)}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
-                  filter === key
-                    ? "bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-sm"
-                    : "text-slate-600 dark:text-slate-300"
-                }`}
+                onClick={() => setSelectedPersonKey(null)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs font-semibold"
               >
-                {label}
+                <span>
+                  กำลังกรอง:{" "}
+                  {personSummaries.find((p) => p.key === activePersonKey)?.label}
+                </span>
+                <X className="w-3.5 h-3.5" />
               </button>
-            ))}
+            )}
           </div>
         )}
 
