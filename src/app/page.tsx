@@ -416,40 +416,47 @@ export default function DashboardPage() {
                 />
               </div>
               {monthBillsSummary.unpaid.length > 0 ? (
-                <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {monthBillsSummary.unpaid.slice(0, 4).map((b) => (
-                    <div key={b.id} className="py-2.5 flex items-center justify-between gap-2.5">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="w-2.5 h-2.5 rounded-full bg-indigo-500 shrink-0" />
-                          <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white truncate">
-                            {b.title}
-                          </p>
-                          {(b.due_date || b.due_day) && (
-                            <span className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 text-[10px] font-semibold">
-                              {b.due_date ? formatThaiDate(b.due_date) : `วันที่ ${b.due_day}`}
-                            </span>
+                <div className="space-y-2">
+                  <div className="max-h-[268px] overflow-y-auto custom-scrollbar pr-2 divide-y divide-slate-100 dark:divide-slate-800">
+                    {monthBillsSummary.unpaid.map((b) => (
+                      <div key={b.id} className="py-2.5 flex items-center justify-between gap-2.5">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="w-2.5 h-2.5 rounded-full bg-indigo-500 shrink-0" />
+                            <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white truncate">
+                              {b.title}
+                            </p>
+                            {(b.due_date || b.due_day) && (
+                              <span className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 text-[10px] font-semibold">
+                                {b.due_date ? formatThaiDate(b.due_date) : `วันที่ ${b.due_day}`}
+                              </span>
+                            )}
+                          </div>
+                          {b.person_name && (
+                            <p className="text-[11px] text-slate-400 mt-0.5 truncate">
+                              จ่ายให้: {b.person_name}
+                            </p>
                           )}
                         </div>
-                        {b.person_name && (
-                          <p className="text-[11px] text-slate-400 mt-0.5 truncate">
-                            จ่ายให้: {b.person_name}
-                          </p>
-                        )}
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-xs sm:text-sm font-bold tabular-nums text-rose-600 dark:text-rose-400">
+                            {formatTHB(b.amount)}
+                          </span>
+                          <Link
+                            href="/bills"
+                            className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold"
+                          >
+                            ✓ เช็กจ่าย
+                          </Link>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="text-xs sm:text-sm font-bold tabular-nums text-rose-600 dark:text-rose-400">
-                          {formatTHB(b.amount)}
-                        </span>
-                        <Link
-                          href="/bills"
-                          className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold"
-                        >
-                          ✓ เช็กจ่าย
-                        </Link>
-                      </div>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
+                  {monthBillsSummary.unpaid.length > 4 && (
+                    <p className="text-[11px] text-slate-400 dark:text-slate-500 text-center">
+                      เลื่อนขึ้น–ลงเพื่อดูรายการค้างจ่ายทั้งหมด {monthBillsSummary.unpaid.length} รายการ
+                    </p>
+                  )}
                 </div>
               ) : (
                 <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 text-center py-1">
