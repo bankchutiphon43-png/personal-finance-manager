@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -8,6 +8,7 @@ import {
   ArrowLeftRight,
   ArrowUpRight,
   BookmarkPlus,
+  CalendarClock,
   Camera,
   Check,
   ListChecks,
@@ -20,9 +21,16 @@ import {
 import { ConfirmDeleteModal } from "@/components/ConfirmDeleteModal";
 import { apiRequest, useFinance } from "@/components/FinanceProvider";
 import { IconGlyph } from "@/components/IconGlyph";
+import { getMonthBillsWithSync, normalizeBillTitle } from "@/lib/bill-sync";
 import { computeDebtExpenseSync, isDebtCategory } from "@/lib/debt-sync";
-import { formatTHB, getTodayISO, roundMoney } from "@/lib/format";
-import type { Debt, TitlePreset, Transaction, TransactionType } from "@/types/finance";
+import { formatTHB, formatThaiMonth, getTodayISO, roundMoney } from "@/lib/format";
+import type {
+  Debt,
+  MonthlyBill,
+  TitlePreset,
+  Transaction,
+  TransactionType,
+} from "@/types/finance";
 
 async function compressImageToDataUrl(file: File): Promise<string> {
   if (!file.type.startsWith("image/")) {
@@ -72,16 +80,27 @@ function makeUuid(): string {
 export function TransactionForm({
   initialTx,
   defaultType = "expense",
+  initialBillId = null,
   onSuccess,
   onCancel,
 }: {
   initialTx?: Transaction | null;
   defaultType?: TransactionType;
+  initialBillId?: string | null;
   onSuccess?: () => void;
   onCancel?: () => void;
 }) {
-  const { accounts, categories, transactions, titlePresets, debts, categoryMap, refresh, notify } =
-    useFinance();
+  const {
+    accounts,
+    categories,
+    transactions,
+    titlePresets,
+    debts,
+    monthlyBills,
+    categoryMap,
+    refresh,
+    notify,
+  } = useFinance();
 
   const [type, setType] = useState<TransactionType>(initialTx?.type ?? defaultType);
   const [amount, setAmount] = useState<string>(initialTx ? String(initialTx.amount) : "");
@@ -99,6 +118,7 @@ export function TransactionForm({
   const [personName, setPersonName] = useState<string>(initialTx?.person_name ?? "");
   const [note, setNote] = useState<string>(initialTx?.note ?? "");
   const [receiptUrl, setReceiptUrl] = useState<string | null>(initialTx?.receipt_url ?? null);
+  const [selectedBillId, setSelectedBillId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [duplicateWarning, setDuplicateWarning] = useState(false);
@@ -116,11 +136,21 @@ export function TransactionForm({
   // Stable idempotency key per draft to prevent accidental double submissions
   const idempotencyKeyRef = useRef<string>(makeUuid());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const appliedInitialBillRef = useRef<string | null>(null);
 
   const typePresets = useMemo(
     () => titlePresets.filter((p) => p.type === type),
     [titlePresets, type]
   );
+
+  const activeMonth = (transactionDate || getTodayISO()).slice(0, 7);
+
+  const unpaidBillsForMonth = useMemo(() => {
+    if (type !== "expense" || initialTx || monthlyBills.length === 0) return [];
+    return getMonthBillsWithSync(monthlyBills, transactions, activeMonth)
+      .filter((item) => !item.effectivePaid)
+      .map((item) => item.bill);
+  }, [type, initialTx, monthlyBills, transactions, activeMonth]);
 
   const activeDebts = useMemo(() => {
     if (type !== "expense" || debts.length === 0) return [];
@@ -155,8 +185,15 @@ export function TransactionForm({
         list.push(p);
       }
     }
+    for (const b of monthlyBills) {
+      const p = b.person_name?.trim();
+      if (p && !seen.has(p)) {
+        seen.add(p);
+        list.push(p);
+      }
+    }
     return list;
-  }, [transactions, titlePresets, debts]);
+  }, [transactions, titlePresets, debts, monthlyBills]);
 
   const recentPeople = useMemo(() => allPeople.slice(0, 8), [allPeople]);
 
@@ -179,6 +216,7 @@ export function TransactionForm({
 
   const applyPreset = (preset: TitlePreset) => {
     setTitle(preset.title);
+    setSelectedBillId(null);
     setDuplicateWarning(false);
     if (preset.default_amount && preset.default_amount > 0) {
       setAmount(String(preset.default_amount));
@@ -196,6 +234,7 @@ export function TransactionForm({
 
   const applyDebtQuickFill = (debt: Debt) => {
     setTitle(debt.name);
+    setSelectedBillId(null);
     setDuplicateWarning(false);
     const debtCat = categories.find((c) => c.type === "expense" && isDebtCategory(c));
     if (debtCat) setCategoryId(debtCat.id);
@@ -205,6 +244,75 @@ export function TransactionForm({
       "info"
     );
   };
+
+  const applyBillQuickFill = useCallback(
+    (bill: MonthlyBill, silent = false) => {
+      const expenseCats = categories.filter((c) => c.type === "expense");
+      const normTitle = normalizeBillTitle(bill.title);
+
+      setType("expense");
+      setTitle(bill.title);
+      setAmount(String(bill.amount));
+      setPersonName(bill.person_name || "");
+      setNote(bill.note || "");
+      setSelectedBillId(bill.id);
+      setDuplicateWarning(false);
+
+      // Keep transaction date in the bill's month so auto-sync marks the bill paid automatically
+      if (bill.month && transactionDate.slice(0, 7) !== bill.month) {
+        const today = getTodayISO();
+        setTransactionDate(today.slice(0, 7) === bill.month ? today : `${bill.month}-01`);
+      }
+
+      // Smart category guess from bill, previous matching expense, preset, or debt
+      let guessedCatId: string | null = null;
+      if (bill.category_id && expenseCats.some((c) => c.id === bill.category_id)) {
+        guessedCatId = bill.category_id;
+      }
+      if (!guessedCatId) {
+        const prevTx = transactions.find(
+          (tx) =>
+            tx.type === "expense" &&
+            tx.category_id &&
+            normalizeBillTitle(tx.title) === normTitle &&
+            expenseCats.some((c) => c.id === tx.category_id)
+        );
+        if (prevTx?.category_id) guessedCatId = prevTx.category_id;
+      }
+      if (!guessedCatId) {
+        const matchingPreset = titlePresets.find(
+          (p) =>
+            p.type === "expense" &&
+            p.category_id &&
+            normalizeBillTitle(p.title) === normTitle &&
+            expenseCats.some((c) => c.id === p.category_id)
+        );
+        if (matchingPreset?.category_id) guessedCatId = matchingPreset.category_id;
+      }
+      if (!guessedCatId && debts.some((d) => normalizeBillTitle(d.name) === normTitle)) {
+        const debtCat = expenseCats.find((c) => isDebtCategory(c));
+        if (debtCat) guessedCatId = debtCat.id;
+      }
+      if (guessedCatId) setCategoryId(guessedCatId);
+
+      if (!silent) {
+        notify(
+          `ดึง “${bill.title}” (${formatTHB(bill.amount)}) แล้ว — กดบันทึกเพื่อตัดรายจ่ายและอัปเดตสถานะจ่ายแล้วอัตโนมัติ`,
+          "info"
+        );
+      }
+    },
+    [categories, transactions, titlePresets, debts, transactionDate, notify]
+  );
+
+  useEffect(() => {
+    if (!initialBillId || initialTx) return;
+    if (appliedInitialBillRef.current === initialBillId) return;
+    const found = monthlyBills.find((b) => b.id === initialBillId);
+    if (!found) return;
+    appliedInitialBillRef.current = initialBillId;
+    applyBillQuickFill(found, false);
+  }, [initialBillId, initialTx, monthlyBills, applyBillQuickFill]);
 
   const handleQuickSavePreset = async () => {
     const cleanTitle = title.trim();
@@ -368,18 +476,22 @@ export function TransactionForm({
           method: "POST",
           body: JSON.stringify(payload),
         });
+        const wasFromBill = Boolean(selectedBillId);
         idempotencyKeyRef.current = makeUuid();
         setAmount("");
         setTitle("");
         setPersonName("");
         setNote("");
         setReceiptUrl(null);
+        setSelectedBillId(null);
         setDuplicateWarning(false);
         notify(
           type === "income"
             ? "บันทึกรายรับเรียบร้อยแล้ว"
             : type === "expense"
-            ? "บันทึกรายจ่ายเรียบร้อยแล้ว"
+            ? wasFromBill
+              ? "บันทึกรายจ่ายและอัปเดตสถานะ “จ่ายแล้ว” อัตโนมัติเรียบร้อย!"
+              : "บันทึกรายจ่ายเรียบร้อยแล้ว"
             : "บันทึกการโอนเงินเรียบร้อยแล้ว"
         );
       }
@@ -452,6 +564,72 @@ export function TransactionForm({
           );
         })}
       </div>
+
+      {/* Pull from Unpaid Monthly Bills (Quick 1-Tap Expense Fill) */}
+      {type === "expense" && !initialTx && unpaidBillsForMonth.length > 0 && (
+        <div className="rounded-3xl bg-indigo-50/80 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-800/70 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                <CalendarClock className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-indigo-950 dark:text-indigo-100">
+                  ดึงจากรายการที่ต้องจ่าย ({formatThaiMonth(activeMonth, true)})
+                </p>
+                <p className="text-[11px] text-indigo-700/80 dark:text-indigo-300/80">
+                  แตะเลือกรายการเพื่อเติมข้อมูลอัตโนมัติ เมื่อบันทึกแล้วจะติ๊ก “จ่ายแล้ว” ให้ทันที
+                </p>
+              </div>
+            </div>
+            {unpaidBillsForMonth.length > 3 && (
+              <select
+                aria-label="เลือกรายการที่ต้องจ่าย"
+                value=""
+                onChange={(e) => {
+                  const found = unpaidBillsForMonth.find((b) => b.id === e.target.value);
+                  if (found) applyBillQuickFill(found);
+                }}
+                className="min-h-[36px] max-w-[175px] px-2.5 rounded-xl border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 text-xs font-semibold text-indigo-700 dark:text-indigo-300"
+              >
+                <option value="">เลือกทั้งหมด ({unpaidBillsForMonth.length})</option>
+                {unpaidBillsForMonth.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.title} ({formatTHB(b.amount)})
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {unpaidBillsForMonth.slice(0, 10).map((b) => {
+              const isPicked = selectedBillId === b.id;
+              return (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => applyBillQuickFill(b)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-2xl text-xs font-semibold transition-all ${
+                    isPicked
+                      ? "bg-indigo-600 text-white shadow-sm ring-2 ring-indigo-300 dark:ring-indigo-500/40"
+                      : "bg-white dark:bg-slate-900 text-indigo-900 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100/70 dark:hover:bg-indigo-900/40"
+                  }`}
+                >
+                  <span>{b.title}</span>
+                  <span
+                    className={`tabular-nums ${
+                      isPicked ? "text-indigo-100" : "text-indigo-600 dark:text-indigo-400"
+                    }`}
+                  >
+                    {formatTHB(b.amount)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Large Mobile-Friendly THB Amount Input */}
       <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5">

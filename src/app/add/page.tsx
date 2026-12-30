@@ -10,13 +10,15 @@ function AddTransactionInner() {
   const router = useRouter();
   const params = useSearchParams();
   const rawType = params.get("type");
+  const billId = params.get("billId");
   const defaultType: TransactionType =
-    rawType === "income" || rawType === "transfer" ? rawType : "expense";
+    billId ? "expense" : rawType === "income" || rawType === "transfer" ? rawType : "expense";
 
   return (
     <div className="max-w-2xl mx-auto">
       <TransactionForm
         defaultType={defaultType}
+        initialBillId={billId}
         onSuccess={() => router.push("/transactions")}
       />
     </div>
