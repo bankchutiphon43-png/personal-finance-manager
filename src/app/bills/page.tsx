@@ -900,106 +900,282 @@ export default function BillsPage() {
             </div>
           </div>
         ) : (
-          <div className="space-y-3">
-            {visibleBills.map(({ bill, matchedTx, effectivePaid, effectivePaidDate, autoSynced }) => {
-              const due = getDueBadge(bill, effectivePaid, effectivePaidDate, autoSynced);
-              const busy = togglingId === bill.id;
-              return (
-                <div
-                  key={bill.id}
-                  className={`rounded-3xl bg-white dark:bg-slate-900 border ${
-                    effectivePaid
-                      ? "border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/20 dark:bg-emerald-950/10"
-                      : "border-slate-200/80 dark:border-slate-800"
-                  } p-4 sm:p-5`}
-                >
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="flex items-start gap-3 min-w-0">
-                      {autoSynced ? (
-                        <span
-                          title="ซิงก์จากรายจ่ายอัตโนมัติ"
-                          className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 mt-0.5 bg-emerald-600 text-white shadow-sm"
-                        >
-                          <Check className="w-5 h-5" />
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => handleTogglePaid(bill)}
-                          aria-label={effectivePaid ? "ยกเลิกสถานะจ่ายแล้ว" : "ติ๊กว่าจ่ายแล้ว"}
-                          className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 mt-0.5 transition-colors disabled:opacity-60 ${
+          <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+            {/* Desktop / Tablet Unified Compact Table */}
+            <div className="hidden md:block max-h-[540px] overflow-auto custom-scrollbar">
+              <table className="w-full text-left border-collapse">
+                <thead className="sticky top-0 z-10 bg-slate-50/95 dark:bg-slate-800/95 backdrop-blur-xs border-b border-slate-200/80 dark:border-slate-700 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  <tr>
+                    <th className="py-2.5 pl-4 pr-2 w-10 text-center">สถานะ</th>
+                    <th className="py-2.5 px-3">รายการ</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">ผู้ที่เกี่ยวข้อง</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">กำหนดจ่าย</th>
+                    <th className="py-2.5 px-3 text-right whitespace-nowrap">จำนวนเงิน</th>
+                    <th className="py-2.5 pl-3 pr-4 text-right whitespace-nowrap">จัดการ</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                  {visibleBills.map(
+                    ({ bill, matchedTx, effectivePaid, effectivePaidDate, autoSynced }) => {
+                      const due = getDueBadge(bill, effectivePaid, effectivePaidDate, autoSynced);
+                      const busy = togglingId === bill.id;
+                      return (
+                        <tr
+                          key={bill.id}
+                          className={`transition-colors ${
                             effectivePaid
-                              ? "bg-emerald-600 text-white shadow-sm"
-                              : "border-2 border-slate-300 dark:border-slate-600 text-transparent hover:border-emerald-500"
+                              ? "bg-emerald-50/25 dark:bg-emerald-950/15 hover:bg-emerald-50/45 dark:hover:bg-emerald-950/25"
+                              : "hover:bg-slate-50/80 dark:hover:bg-slate-800/40"
                           }`}
                         >
-                          <Check className="w-5 h-5" />
-                        </button>
-                      )}
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <h3
-                            className={`text-sm sm:text-base font-bold truncate ${
-                              effectivePaid
-                                ? "line-through text-slate-400"
-                                : "text-slate-900 dark:text-white"
-                            }`}
-                          >
-                            {bill.title}
-                          </h3>
-                          {autoSynced && (
-                            <span className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 text-[10px] font-semibold">
-                              ซิงก์จากรายจ่าย
+                          <td className="py-2.5 pl-4 pr-2 text-center align-middle">
+                            {autoSynced ? (
+                              <span
+                                title="ซิงก์จากรายจ่ายอัตโนมัติ"
+                                className="inline-flex w-7 h-7 rounded-lg items-center justify-center bg-emerald-600 text-white"
+                              >
+                                <Check className="w-4 h-4" />
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleTogglePaid(bill)}
+                                aria-label={
+                                  effectivePaid ? "ยกเลิกสถานะจ่ายแล้ว" : "ติ๊กว่าจ่ายแล้ว"
+                                }
+                                className={`inline-flex w-7 h-7 rounded-lg items-center justify-center transition-colors disabled:opacity-60 ${
+                                  effectivePaid
+                                    ? "bg-emerald-600 text-white"
+                                    : "border-2 border-slate-300 dark:border-slate-600 text-transparent hover:border-emerald-500"
+                                }`}
+                              >
+                                <Check className="w-4 h-4" />
+                              </button>
+                            )}
+                          </td>
+
+                          <td className="py-2.5 px-3 align-middle max-w-[280px]">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span
+                                className={`text-sm font-semibold truncate ${
+                                  effectivePaid
+                                    ? "line-through text-slate-400"
+                                    : "text-slate-900 dark:text-white"
+                                }`}
+                              >
+                                {bill.title}
+                              </span>
+                              {autoSynced && (
+                                <span className="px-1.5 py-0.5 rounded-full bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 text-[10px] font-semibold whitespace-nowrap">
+                                  ซิงก์รายจ่าย
+                                </span>
+                              )}
+                              {bill.is_recurring && (
+                                <span className="px-1.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold whitespace-nowrap">
+                                  ใช้ซ้ำ
+                                </span>
+                              )}
+                            </div>
+                            {bill.note && (
+                              <p className="text-[11px] text-slate-400 dark:text-slate-500 truncate mt-0.5">
+                                {bill.note}
+                              </p>
+                            )}
+                          </td>
+
+                          <td className="py-2.5 px-3 align-middle whitespace-nowrap">
+                            {bill.person_name ? (
+                              <span className="inline-flex px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[11px] font-medium">
+                                {bill.person_name}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 dark:text-slate-600">—</span>
+                            )}
+                          </td>
+
+                          <td className="py-2.5 px-3 align-middle whitespace-nowrap">
+                            <span
+                              className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold ${due.cls}`}
+                            >
+                              {due.label}
                             </span>
-                          )}
-                          {bill.is_recurring && (
-                            <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold">
-                              ใช้ซ้ำรายเดือน
+                          </td>
+
+                          <td className="py-2.5 px-3 align-middle text-right whitespace-nowrap">
+                            <span
+                              className={`text-sm font-bold tabular-nums ${
+                                effectivePaid
+                                  ? "text-emerald-600 dark:text-emerald-400"
+                                  : "text-rose-600 dark:text-rose-400"
+                              }`}
+                            >
+                              {formatTHB(bill.amount)}
                             </span>
+                          </td>
+
+                          <td className="py-2.5 pl-3 pr-4 align-middle text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1 justify-end">
+                              {autoSynced && matchedTx ? (
+                                <Link
+                                  href={`/transactions?q=${encodeURIComponent(matchedTx.title)}`}
+                                  className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 text-[11px] font-semibold"
+                                >
+                                  ดูรายจ่าย
+                                </Link>
+                              ) : (
+                                <>
+                                  {!effectivePaid && (
+                                    <Link
+                                      href={`/add?type=expense&billId=${encodeURIComponent(bill.id)}`}
+                                      className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold transition-colors"
+                                    >
+                                      <ArrowUpRight className="w-3 h-3" />
+                                      ลงรายจ่าย
+                                    </Link>
+                                  )}
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => handleTogglePaid(bill)}
+                                    className={`inline-flex items-center gap-0.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors disabled:opacity-60 ${
+                                      effectivePaid
+                                        ? "border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                        : "bg-emerald-600 hover:bg-emerald-700 text-white"
+                                    }`}
+                                  >
+                                    {effectivePaid ? (
+                                      <>
+                                        <RotateCcw className="w-3 h-3" />
+                                        ยกเลิก
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Check className="w-3 h-3" />
+                                        จ่ายแล้ว
+                                      </>
+                                    )}
+                                  </button>
+                                </>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(bill)}
+                                aria-label="แก้ไข"
+                                className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-500/15"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeleteTarget(bill)}
+                                aria-label="ลบ"
+                                className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/15"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    }
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile Unified Compact List inside the Same Single Table Card */}
+            <div className="md:hidden max-h-[540px] overflow-y-auto custom-scrollbar divide-y divide-slate-100 dark:divide-slate-800">
+              {visibleBills.map(
+                ({ bill, matchedTx, effectivePaid, effectivePaidDate, autoSynced }) => {
+                  const due = getDueBadge(bill, effectivePaid, effectivePaidDate, autoSynced);
+                  const busy = togglingId === bill.id;
+                  return (
+                    <div
+                      key={bill.id}
+                      className={`px-3.5 py-2.5 space-y-2 ${
+                        effectivePaid ? "bg-emerald-50/25 dark:bg-emerald-950/15" : ""
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          {autoSynced ? (
+                            <span
+                              title="ซิงก์จากรายจ่ายอัตโนมัติ"
+                              className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 bg-emerald-600 text-white"
+                            >
+                              <Check className="w-4 h-4" />
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleTogglePaid(bill)}
+                              aria-label={
+                                effectivePaid ? "ยกเลิกสถานะจ่ายแล้ว" : "ติ๊กว่าจ่ายแล้ว"
+                              }
+                              className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 transition-colors disabled:opacity-60 ${
+                                effectivePaid
+                                  ? "bg-emerald-600 text-white"
+                                  : "border-2 border-slate-300 dark:border-slate-600 text-transparent hover:border-emerald-500"
+                              }`}
+                            >
+                              <Check className="w-4 h-4" />
+                            </button>
                           )}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1 flex-wrap">
+                              <p
+                                className={`text-sm font-bold truncate ${
+                                  effectivePaid
+                                    ? "line-through text-slate-400"
+                                    : "text-slate-900 dark:text-white"
+                                }`}
+                              >
+                                {bill.title}
+                              </p>
+                              {bill.is_recurring && (
+                                <span className="px-1.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold">
+                                  ใช้ซ้ำ
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1 flex-wrap mt-1">
+                              <span
+                                className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${due.cls}`}
+                              >
+                                {due.label}
+                              </span>
+                              {bill.person_name && (
+                                <span className="px-1.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-medium">
+                                  {bill.person_name}
+                                </span>
+                              )}
+                            </div>
+                            {bill.note && (
+                              <p className="text-[11px] text-slate-400 truncate mt-0.5">
+                                {bill.note}
+                              </p>
+                            )}
+                          </div>
                         </div>
 
-                        <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${due.cls}`}
-                          >
-                            {due.label}
-                          </span>
-                          {bill.person_name && (
-                            <span className="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[11px] font-medium">
-                              จ่ายให้: {bill.person_name}
-                            </span>
-                          )}
-                        </div>
-
-                        {bill.note && (
-                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5">
-                            {bill.note}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between sm:flex-col sm:items-end gap-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 dark:border-slate-800 shrink-0">
-                      <div className="sm:text-right">
-                        <p className="text-[11px] text-slate-400">จำนวนที่ต้องจ่าย</p>
-                        <p
-                          className={`text-base sm:text-lg font-bold tabular-nums ${
+                        <span
+                          className={`text-sm font-bold tabular-nums shrink-0 ${
                             effectivePaid
                               ? "text-emerald-600 dark:text-emerald-400"
                               : "text-rose-600 dark:text-rose-400"
                           }`}
                         >
                           {formatTHB(bill.amount)}
-                        </p>
+                        </span>
                       </div>
 
-                      <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                      <div className="flex items-center justify-end gap-1.5 pl-9">
                         {autoSynced && matchedTx ? (
                           <Link
                             href={`/transactions?q=${encodeURIComponent(matchedTx.title)}`}
-                            className="px-3 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 text-xs font-semibold"
+                            className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 text-[11px] font-semibold"
                           >
                             ดูรายจ่าย
                           </Link>
@@ -1008,9 +1184,9 @@ export default function BillsPage() {
                             {!effectivePaid && (
                               <Link
                                 href={`/add?type=expense&billId=${encodeURIComponent(bill.id)}`}
-                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-sm transition-colors"
+                                className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold"
                               >
-                                <ArrowUpRight className="w-3.5 h-3.5" />
+                                <ArrowUpRight className="w-3 h-3" />
                                 ลงรายจ่าย
                               </Link>
                             )}
@@ -1018,20 +1194,20 @@ export default function BillsPage() {
                               type="button"
                               disabled={busy}
                               onClick={() => handleTogglePaid(bill)}
-                              className={`inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors disabled:opacity-60 ${
+                              className={`inline-flex items-center gap-0.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold disabled:opacity-60 ${
                                 effectivePaid
-                                  ? "border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-                                  : "bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
+                                  ? "border border-slate-200 dark:border-slate-700"
+                                  : "bg-emerald-600 hover:bg-emerald-700 text-white"
                               }`}
                             >
                               {effectivePaid ? (
                                 <>
-                                  <RotateCcw className="w-3.5 h-3.5" />
-                                  ยกเลิกติ๊ก
+                                  <RotateCcw className="w-3 h-3" />
+                                  ยกเลิก
                                 </>
                               ) : (
                                 <>
-                                  <Check className="w-3.5 h-3.5" />
+                                  <Check className="w-3 h-3" />
                                   จ่ายแล้ว
                                 </>
                               )}
@@ -1042,25 +1218,51 @@ export default function BillsPage() {
                           type="button"
                           onClick={() => openEditModal(bill)}
                           aria-label="แก้ไข"
-                          className="p-2 rounded-xl text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-500/15"
+                          className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-500/15"
                         >
-                          <Edit3 className="w-4 h-4" />
+                          <Edit3 className="w-3.5 h-3.5" />
                         </button>
                         <button
                           type="button"
                           onClick={() => setDeleteTarget(bill)}
                           aria-label="ลบ"
-                          className="p-2 rounded-xl text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/15"
+                          className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/15"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                  );
+                }
+              )}
+            </div>
+
+            {/* Unified Table Footer Subtotal */}
+            <div className="px-4 py-2.5 bg-slate-50/90 dark:bg-slate-800/70 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-slate-500 dark:text-slate-400">
+                แสดง {visibleBills.length} รายการ
+                {visibleBills.length > 8 ? " (เลื่อนขึ้น–ลงในตารางได้)" : ""}
+              </span>
+              <div className="flex items-center gap-3 tabular-nums">
+                <span className="text-slate-600 dark:text-slate-300">
+                  รวม{" "}
+                  <strong className="text-slate-900 dark:text-white">
+                    {formatTHB(visibleBills.reduce((s, x) => s + x.bill.amount, 0))}
+                  </strong>
+                </span>
+                <span className="text-rose-600 dark:text-rose-400">
+                  คงเหลือ{" "}
+                  <strong>
+                    {formatTHB(
+                      visibleBills
+                        .filter((x) => !x.effectivePaid)
+                        .reduce((s, x) => s + x.bill.amount, 0)
+                    )}
+                  </strong>
+                </span>
+              </div>
+            </div>
+          </section>
         )}
       </div>
 
