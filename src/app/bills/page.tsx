@@ -12,7 +12,6 @@ import {
   Copy,
   Edit3,
   Plus,
-  RotateCcw,
   Trash2,
   Users,
   X,
@@ -1033,39 +1032,15 @@ export default function BillsPage() {
                                   ดูรายจ่าย
                                 </Link>
                               ) : (
-                                <>
-                                  {!effectivePaid && (
-                                    <Link
-                                      href={`/add?type=expense&billId=${encodeURIComponent(bill.id)}`}
-                                      className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold transition-colors"
-                                    >
-                                      <ArrowUpRight className="w-3 h-3" />
-                                      ลงรายจ่าย
-                                    </Link>
-                                  )}
-                                  <button
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() => handleTogglePaid(bill)}
-                                    className={`inline-flex items-center gap-0.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors disabled:opacity-60 ${
-                                      effectivePaid
-                                        ? "border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-                                        : "bg-emerald-600 hover:bg-emerald-700 text-white"
-                                    }`}
+                                !effectivePaid && (
+                                  <Link
+                                    href={`/add?type=expense&billId=${encodeURIComponent(bill.id)}`}
+                                    className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold transition-colors"
                                   >
-                                    {effectivePaid ? (
-                                      <>
-                                        <RotateCcw className="w-3 h-3" />
-                                        ยกเลิก
-                                      </>
-                                    ) : (
-                                      <>
-                                        <Check className="w-3 h-3" />
-                                        จ่ายแล้ว
-                                      </>
-                                    )}
-                                  </button>
-                                </>
+                                    <ArrowUpRight className="w-3 h-3" />
+                                    ลงรายจ่าย
+                                  </Link>
+                                )
                               )}
                               <button
                                 type="button"
@@ -1189,39 +1164,15 @@ export default function BillsPage() {
                             ดูรายจ่าย
                           </Link>
                         ) : (
-                          <>
-                            {!effectivePaid && (
-                              <Link
-                                href={`/add?type=expense&billId=${encodeURIComponent(bill.id)}`}
-                                className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold"
-                              >
-                                <ArrowUpRight className="w-3 h-3" />
-                                ลงรายจ่าย
-                              </Link>
-                            )}
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => handleTogglePaid(bill)}
-                              className={`inline-flex items-center gap-0.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold disabled:opacity-60 ${
-                                effectivePaid
-                                  ? "border border-slate-200 dark:border-slate-700"
-                                  : "bg-emerald-600 hover:bg-emerald-700 text-white"
-                              }`}
+                          !effectivePaid && (
+                            <Link
+                              href={`/add?type=expense&billId=${encodeURIComponent(bill.id)}`}
+                              className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold"
                             >
-                              {effectivePaid ? (
-                                <>
-                                  <RotateCcw className="w-3 h-3" />
-                                  ยกเลิก
-                                </>
-                              ) : (
-                                <>
-                                  <Check className="w-3 h-3" />
-                                  จ่ายแล้ว
-                                </>
-                              )}
-                            </button>
-                          </>
+                              <ArrowUpRight className="w-3 h-3" />
+                              ลงรายจ่าย
+                            </Link>
+                          )
                         )}
                         <button
                           type="button"
