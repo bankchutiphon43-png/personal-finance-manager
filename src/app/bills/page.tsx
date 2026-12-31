@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowUpRight,
@@ -111,6 +111,15 @@ export default function BillsPage() {
   const [selectedMonth, setSelectedMonth] = useState(currentMonth);
   const [filter, setFilter] = useState<"all" | "unpaid" | "paid">("all");
   const [selectedPersonKey, setSelectedPersonKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const m = params.get("month");
+    if (m && /^\d{4}-\d{2}$/.test(m)) {
+      setSelectedMonth(m);
+    }
+  }, []);
 
   // Create / Edit modal
   const [modalOpen, setModalOpen] = useState(false);

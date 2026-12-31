@@ -1,14 +1,17 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
+  Calendar,
+  ChevronLeft,
   ChevronRight,
   PiggyBank,
   Plus,
+  RotateCcw,
   TrendingDown,
   TrendingUp,
   Wallet,
@@ -84,11 +87,28 @@ export default function DashboardPage() {
     resolvedDark,
   } = useFinance();
 
-  const currentMonth = getCurrentMonthISO();
-  const prevMonth = shiftMonth(currentMonth, -1);
+  const actualCurrentMonth = getCurrentMonthISO();
+  const [selectedMonth, setSelectedMonth] = useState(actualCurrentMonth);
+  const prevMonth = shiftMonth(selectedMonth, -1);
+  const isCurrentMonth = selectedMonth === actualCurrentMonth;
+
+  const availableMonths = useMemo(() => {
+    const set = new Set<string>([actualCurrentMonth, selectedMonth]);
+    for (let i = 1; i <= 12; i++) {
+      set.add(shiftMonth(actualCurrentMonth, -i));
+    }
+    for (const tx of transactions) {
+      const ym = tx.transaction_date?.slice(0, 7);
+      if (ym && /^\d{4}-\d{2}$/.test(ym)) set.add(ym);
+    }
+    for (const b of monthlyBills) {
+      if (b.month && /^\d{4}-\d{2}$/.test(b.month)) set.add(b.month);
+    }
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [actualCurrentMonth, selectedMonth, transactions, monthlyBills]);
 
   const monthBillsSummary = useMemo(() => {
-    const enriched = getMonthBillsWithSync(monthlyBills, transactions, currentMonth);
+    const enriched = getMonthBillsWithSync(monthlyBills, transactions, selectedMonth);
     const unpaid = enriched.filter((x) => !x.effectivePaid).map((x) => x.bill);
     const paid = enriched.filter((x) => x.effectivePaid).map((x) => x.bill);
     const totalDue = enriched.reduce((s, x) => s + x.bill.amount, 0);
@@ -104,7 +124,7 @@ export default function DashboardPage() {
       remainingTotal,
       pct,
     };
-  }, [monthlyBills, transactions, currentMonth]);
+  }, [monthlyBills, transactions, selectedMonth]);
 
   const metrics = useMemo(() => {
     const totalBalance = accounts.reduce((sum, a) => sum + a.balance, 0);
@@ -125,7 +145,7 @@ export default function DashboardPage() {
       // Transfers MUST NOT be counted as income or expense
       if (tx.type === "transfer") continue;
       const ym = tx.transaction_date.slice(0, 7);
-      if (ym === currentMonth) {
+      if (ym === selectedMonth) {
         if (tx.type === "income") thisIncome += tx.amount;
         if (tx.type === "expense") {
           thisExpense += tx.amount;
@@ -152,8 +172,8 @@ export default function DashboardPage() {
       })
       .sort((a, b) => b.value - a.value);
 
-    // 6-Month Bar Chart Data
-    const sixMonths = Array.from({ length: 6 }, (_, idx) => shiftMonth(currentMonth, idx - 5));
+    // 6-Month Bar Chart Data (ending at selectedMonth)
+    const sixMonths = Array.from({ length: 6 }, (_, idx) => shiftMonth(selectedMonth, idx - 5));
     const monthlySeries = sixMonths.map((ym) => {
       let income = 0;
       let expense = 0;
@@ -183,14 +203,17 @@ export default function DashboardPage() {
       categoryBreakdown,
       monthlySeries,
     };
-  }, [accounts, savingsGoals, transactions, currentMonth, prevMonth, categoryMap]);
+  }, [accounts, savingsGoals, transactions, selectedMonth, prevMonth, categoryMap]);
 
-  const recentTransactions = useMemo(() => transactions.slice(0, 30), [transactions]);
+  const recentTransactions = useMemo(() => {
+    if (isCurrentMonth) return transactions.slice(0, 30);
+    return transactions.filter((tx) => tx.transaction_date.slice(0, 7) === selectedMonth);
+  }, [transactions, isCurrentMonth, selectedMonth]);
 
   return (
     <AppShell
       title="ภาพรวมการเงิน"
-      subtitle={`สวัสดีคุณ ${user?.full_name || ""} • ประจำเดือน${formatThaiMonth(currentMonth)}`}
+      subtitle={`สวัสดีคุณ ${user?.full_name || ""} • ประจำเดือน${formatThaiMonth(selectedMonth)}`}
       headerAction={
         <Link
           href="/add"
@@ -201,7 +224,66 @@ export default function DashboardPage() {
         </Link>
       }
     >
-      <div className="space-y-6">
+      <div className="space-y-5">
+        {/* Month Selector Bar for Browsing Historical Months */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-1 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-1 shadow-xs w-full sm:w-auto justify-between sm:justify-start">
+            <button
+              type="button"
+              onClick={() => setSelectedMonth((m) => shiftMonth(m, -1))}
+              aria-label="เดือนก่อนหน้า"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors"
+            >
+              <ChevronLeft className="w-4 h-4" />
+              <span className="hidden xs:inline sm:inline">เดือนก่อน</span>
+            </button>
+
+            <div className="relative inline-flex items-center">
+              <Calendar className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 absolute left-2.5 pointer-events-none" />
+              <select
+                aria-label="เลือกเดือนที่ต้องการดูข้อมูล"
+                value={selectedMonth}
+                onChange={(e) => setSelectedMonth(e.target.value)}
+                className="appearance-none bg-transparent pl-8 pr-6 py-1.5 rounded-xl text-xs sm:text-sm font-bold text-slate-900 dark:text-white cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+              >
+                {availableMonths.map((ym) => (
+                  <option key={ym} value={ym} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white">
+                    {formatThaiMonth(ym)}
+                    {ym === actualCurrentMonth ? " (เดือนนี้)" : ""}
+                  </option>
+                ))}
+              </select>
+              <ChevronRight className="w-3.5 h-3.5 text-slate-400 rotate-90 absolute right-1.5 pointer-events-none" />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSelectedMonth((m) => shiftMonth(m, 1))}
+              aria-label="เดือนถัดไป"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors"
+            >
+              <span className="hidden xs:inline sm:inline">เดือนถัดไป</span>
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          {!isCurrentMonth && (
+            <div className="flex items-center gap-2">
+              <span className="px-2.5 py-1 rounded-full bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[11px] font-semibold">
+                กำลังดูข้อมูลเดือน{formatThaiMonth(selectedMonth, "short")}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedMonth(actualCurrentMonth)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-500/15 dark:hover:bg-blue-500/25 text-blue-700 dark:text-blue-300 text-xs font-semibold transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                กลับเดือนนี้
+              </button>
+            </div>
+          )}
+        </div>
+
         {/* Hero Net Balance Banner */}
         <section className="rounded-3xl bg-gradient-to-br from-blue-600 via-blue-700 to-emerald-600 p-6 sm:p-7 text-white shadow-lg shadow-blue-600/20">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-5">
@@ -213,7 +295,7 @@ export default function DashboardPage() {
                 {formatTHB(metrics.totalBalance)}
               </p>
               <p className="text-xs text-blue-100/90 mt-2">
-                ประจำเดือน{formatThaiMonth(currentMonth)} • สกุลเงิน THB (฿)
+                ประจำเดือน{formatThaiMonth(selectedMonth)} • สกุลเงิน THB (฿)
               </p>
             </div>
 
@@ -273,7 +355,7 @@ export default function DashboardPage() {
           <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4">
             <div className="flex items-center justify-between mb-2">
               <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                รายรับเดือนนี้
+                {isCurrentMonth ? "รายรับเดือนนี้" : `รายรับ (${formatThaiMonth(selectedMonth, "short")})`}
               </span>
               <span className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
                 <ArrowDownLeft className="w-4 h-4" />
@@ -290,7 +372,7 @@ export default function DashboardPage() {
           <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4">
             <div className="flex items-center justify-between mb-2">
               <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                รายจ่ายเดือนนี้
+                {isCurrentMonth ? "รายจ่ายเดือนนี้" : `รายจ่าย (${formatThaiMonth(selectedMonth, "short")})`}
               </span>
               <span className="w-8 h-8 rounded-xl bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 flex items-center justify-center">
                 <ArrowUpRight className="w-4 h-4" />
@@ -354,7 +436,11 @@ export default function DashboardPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <span>รายการที่ต้องจ่ายเดือนนี้ ({formatThaiMonth(currentMonth, "short")})</span>
+                <span>
+                  {isCurrentMonth
+                    ? `รายการที่ต้องจ่ายเดือนนี้ (${formatThaiMonth(selectedMonth, "short")})`
+                    : `รายการที่ต้องจ่าย (${formatThaiMonth(selectedMonth, "short")})`}
+                </span>
                 {monthBillsSummary.unpaid.length > 0 && (
                   <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-[11px] font-semibold">
                     ค้าง {monthBillsSummary.unpaid.length}
@@ -363,12 +449,12 @@ export default function DashboardPage() {
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 {monthBillsSummary.bills.length === 0
-                  ? "เช็กลิสต์บิลที่ต้องจ่ายในเดือนนี้ (แยกอิสระจากรายรับ–รายจ่าย)"
+                  ? `เช็กลิสต์บิลที่ต้องจ่ายในเดือน${formatThaiMonth(selectedMonth)} (แยกอิสระจากรายรับ–รายจ่าย)`
                   : `เช็กจ่ายแล้ว ${monthBillsSummary.paid.length}/${monthBillsSummary.bills.length} รายการ (ไม่หักยอดบัญชี)`}
               </p>
             </div>
             <Link
-              href="/bills"
+              href={`/bills?month=${encodeURIComponent(selectedMonth)}`}
               className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-0.5"
             >
               จัดการทั้งหมด <ChevronRight className="w-3.5 h-3.5" />
@@ -378,10 +464,10 @@ export default function DashboardPage() {
           {monthBillsSummary.bills.length === 0 ? (
             <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                ยังไม่มีรายการที่ต้องจ่ายในเดือน{formatThaiMonth(currentMonth)} เช่น ค่าเช่า ค่าไฟ ค่าเน็ต ผ่อนชำระ
+                ยังไม่มีรายการที่ต้องจ่ายในเดือน{formatThaiMonth(selectedMonth)} เช่น ค่าเช่า ค่าไฟ ค่าเน็ต ผ่อนชำระ
               </p>
               <Link
-                href="/bills"
+                href={`/bills?month=${encodeURIComponent(selectedMonth)}`}
                 className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shrink-0 self-start sm:self-auto"
               >
                 + สร้างรายการที่ต้องจ่าย
@@ -443,7 +529,7 @@ export default function DashboardPage() {
                             {formatTHB(b.amount)}
                           </span>
                           <Link
-                            href="/bills"
+                            href={`/bills?month=${encodeURIComponent(selectedMonth)}`}
                             className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold"
                           >
                             ✓ เช็กจ่าย
@@ -460,7 +546,7 @@ export default function DashboardPage() {
                 </div>
               ) : (
                 <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 text-center py-1">
-                  เช็กจ่ายครบทุกรายการในเดือนนี้เรียบร้อยแล้ว!
+                  เช็กจ่ายครบทุกรายการในเดือน{formatThaiMonth(selectedMonth, "short")}เรียบร้อยแล้ว!
                 </p>
               )}
             </>
@@ -473,7 +559,9 @@ export default function DashboardPage() {
             <div className="flex items-center justify-between mb-4">
               <div>
                 <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
-                  เปรียบเทียบรายรับและรายจ่าย (6 เดือนล่าสุด)
+                  {isCurrentMonth
+                    ? "เปรียบเทียบรายรับและรายจ่าย (6 เดือนล่าสุด)"
+                    : `เปรียบเทียบรายรับและรายจ่าย (6 เดือนถึง ${formatThaiMonth(selectedMonth, "short")})`}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   ไม่นับรวมรายการโอนเงินระหว่างบัญชี
@@ -527,14 +615,18 @@ export default function DashboardPage() {
 
           <div className="lg:col-span-5 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5">
             <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white mb-1">
-              สัดส่วนค่าใช้จ่ายเดือนนี้
+              {isCurrentMonth
+                ? "สัดส่วนค่าใช้จ่ายเดือนนี้"
+                : `สัดส่วนค่าใช้จ่าย (${formatThaiMonth(selectedMonth, "short")})`}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
-              {formatThaiMonth(currentMonth)}
+              {formatThaiMonth(selectedMonth)}
             </p>
             {metrics.categoryBreakdown.length === 0 ? (
               <div className="h-56 flex flex-col items-center justify-center text-center text-slate-400 dark:text-slate-500">
-                <p className="text-sm font-medium">ยังไม่มีรายจ่ายในเดือนนี้</p>
+                <p className="text-sm font-medium">
+                  ยังไม่มีรายจ่ายในเดือน{formatThaiMonth(selectedMonth, "short")}
+                </p>
                 <Link
                   href="/add?type=expense"
                   className="mt-2 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
@@ -657,7 +749,7 @@ export default function DashboardPage() {
               </div>
               {metrics.categoryBreakdown.length === 0 ? (
                 <p className="text-xs text-slate-400 dark:text-slate-500 py-4 text-center">
-                  ยังไม่มีข้อมูลค่าใช้จ่ายในเดือนนี้
+                  ยังไม่มีข้อมูลค่าใช้จ่ายในเดือน{formatThaiMonth(selectedMonth, "short")}
                 </p>
               ) : (
                 <div className="space-y-2">
@@ -706,7 +798,9 @@ export default function DashboardPage() {
           <div className="lg:col-span-7 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
-                รายการธุรกรรมล่าสุด
+                {isCurrentMonth
+                  ? "รายการธุรกรรมล่าสุด"
+                  : `รายการธุรกรรม (${formatThaiMonth(selectedMonth, "short")})`}
               </h2>
               <Link
                 href="/transactions"
@@ -719,7 +813,9 @@ export default function DashboardPage() {
             {recentTransactions.length === 0 ? (
               <div className="py-12 text-center">
                 <p className="text-sm text-slate-500 dark:text-slate-400 mb-3">
-                  ยังไม่มีรายการธุรกรรม
+                  {isCurrentMonth
+                    ? "ยังไม่มีรายการธุรกรรม"
+                    : `ไม่มีรายการธุรกรรมในเดือน${formatThaiMonth(selectedMonth)}`}
                 </p>
                 <Link
                   href="/add"
@@ -792,7 +888,10 @@ export default function DashboardPage() {
                 </div>
                 {recentTransactions.length > 5 && (
                   <p className="text-[11px] text-slate-400 dark:text-slate-500 text-center">
-                    เลื่อนขึ้น–ลงเพื่อดูรายการล่าสุด {recentTransactions.length} รายการ
+                    เลื่อนขึ้น–ลงเพื่อดู
+                    {isCurrentMonth
+                      ? `รายการล่าสุด ${recentTransactions.length} รายการ`
+                      : `รายการเดือน${formatThaiMonth(selectedMonth, "short")} ทั้งหมด ${recentTransactions.length} รายการ`}
                   </p>
                 )}
               </div>
